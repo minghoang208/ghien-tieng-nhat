@@ -121,11 +121,12 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   const triggerSpeakText = useCallback(
     (
       text: string,
-      slot: "A" | "B" | "answer" | "prompt" | "expA" | "expB"
+      slot: "A" | "B" | "answer" | "prompt" | "expA" | "expB",
+      silentIfUnavailable = false
     ) => {
       if (!text) return;
       audioEngine.unlock();
-      audioEngine.speakJapanese(text);
+      audioEngine.speakJapanese(text, { silentIfUnavailable });
       setSpeakingSlot(slot);
       if (speakTimeoutRef.current) {
         window.clearTimeout(speakTimeoutRef.current);
@@ -140,9 +141,10 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   const triggerSpeak = useCallback(
     (
       option: QuizOption,
-      slot: "A" | "B" | "answer" | "expA" | "expB"
+      slot: "A" | "B" | "answer" | "expA" | "expB",
+      silentIfUnavailable = false
     ) => {
-      triggerSpeakText(getSpeechString(option), slot);
+      triggerSpeakText(getSpeechString(option), slot, silentIfUnavailable);
     },
     [triggerSpeakText]
   );
@@ -201,7 +203,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           currentQuestion.correctOption === "A"
             ? currentQuestion.optionA
             : currentQuestion.optionB;
-        triggerSpeak(correctOpt, "answer");
+        triggerSpeak(correctOpt, "answer", true);
       }
 
       if (isCorrect) {

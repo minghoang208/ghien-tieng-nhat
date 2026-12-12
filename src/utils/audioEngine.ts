@@ -1,6 +1,5 @@
-// Multi-tier Japanese Pronunciation & Synthesized WAV Sound Effects Engine
-// Works reliably across AI Studio preview iframe, iOS/iPadOS Safari, Chrome, Edge,
-// AND static hosting (Cloudflare Pages / GitHub Pages via /api/tts -> direct TTS MP3 -> Web Speech API).
+// Native Web Speech API (ja-JP) Japanese Pronunciation + Synthesized WAV Sound Effects Engine
+// Works reliably across Cloudflare Pages, iOS/iPadOS Safari, Android Chrome, Edge, and desktop browsers.
 import { isSafeAudioSourceUrl, sanitizePlainText } from "./security";
 
 interface ToneNote {
@@ -10,6 +9,19 @@ interface ToneNote {
   gain: number;
   harmonic2?: number;
 }
+
+export interface SpeechNotice {
+  id: number;
+  message: string;
+  tone: "info" | "warning";
+}
+
+export interface SpeakJapaneseOptions {
+  rate?: number;
+  silentIfUnavailable?: boolean;
+}
+
+type SpeechNoticeListener = (notice: SpeechNotice) => void;
 
 /**
  * Generates an in-memory 16-bit mono PCM WAV Blob URL from pure tone notes.
@@ -76,10 +88,28 @@ export function hasJapaneseChars(text: string): boolean {
 }
 
 /**
+ * Cleans Japanese text before TTS playback: removes control characters, zero-width chars,
+ * parenthetical notes, blank placeholders, slash annotations, and redundant whitespace.
+ */
+export function sanitizeJapaneseSpeechText(rawText: string): string {
+  if (typeof rawText !== "string") return "";
+  const cleaned = rawText
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s*[（(][^）)]*[）)]\s*/g, " ")
+    .replace(/[＿_]+/g, " ")
+    .replace(/\s*\/\s*.*$/, "")
+    .replace(/[…]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return sanitizePlainText(cleaned, 180);
+}
+
+/**
  * Extracts speakable Japanese from prompts or examples (strips blanks like ＿＿＿, parenthetical hints, and Vietnamese notes).
  */
 export function extractJapaneseForSpeech(rawText: string): string {
   const cleaned = rawText
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, "")
     .replace(/[（(][^）)]*[）)]/g, " ")
     .replace(/[＿_]+/g, " ")
     .replace(/[「」『』【】]/g, " ")
@@ -88,6 +118,48 @@ export function extractJapaneseForSpeech(rawText: string): string {
   const jpRuns = cleaned.match(/[ぁ-んァ-ヶ一-龯々〆ヵヶー、。！？・\d\s]+/g);
   const candidate = jpRuns ? jpRuns.join(" ").replace(/\s+/g, " ").trim() : "";
   return sanitizePlainText(candidate, 180);
+}
+
+/**
+ * Picks the best available Japanese voice from a SpeechSynthesisVoice list,
+ * prioritizing `ja-JP` or any `ja*` voice and high-quality local voices.
+ */
+export function selectBestJapaneseVoice(
+  voices: readonly SpeechSynthesisVoice[]
+): SpeechSynthesisVoice | null {
+  if (!voices || voices.length === 0) return null;
+
+  const jaVoices = voices.filter((v) => {
+    const lang = (v.lang || "").toLowerCase().replace("_", "-").trim();
+    return lang === "ja-jp" || lang.startsWith("ja");
+  });
+  if (jaVoices.length === 0) return null;
+
+  const exactJaJp = jaVoices.filter(
+    (v) => (v.lang || "").toLowerCase().replace("_", "-").trim() === "ja-jp"
+  );
+  const byLangPool = exactJaJp.length > 0 ? exactJaJp : jaVoices;
+
+  const localJa = byLangPool.filter((v) => v.localService);
+  const pool = localJa.length > 0 ? localJa : byLangPool;
+
+  const preferred = [
+    /kyoko/i,
+    /o-ren/i,
+    /hattori/i,
+    /nanami/i,
+    /haruka/i,
+    /ayumi/i,
+    /ichiro/i,
+    /google\s*日本語/i,
+    /google.*japanese/i,
+  ];
+  for (const pat of preferred) {
+    const found = pool.find((v) => pat.test(v.name || ""));
+    if (found) return found;
+  }
+
+  return pool[0];
 }
 
 class JapaneseAudioEngine {
@@ -99,21 +171,55 @@ class JapaneseAudioEngine {
     finish: null,
   };
 
-  // Cached Blob URLs for instant zero-latency Japanese MP3 playback
+  // Optional same-origin `/api/tts` fallback (used only when device has no local ja-JP voice)
   private ttsBlobCache = new Map<string, string>();
   private ttsInFlight = new Map<string, Promise<string | null>>();
   private serverTtsAvailable: boolean | null = null;
 
   private cachedJaVoice: SpeechSynthesisVoice | null = null;
+  private voicesCount = 0;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private speakSeq = 0;
+  private noticeSeq = 0;
   private initialized = false;
+  private noticeListeners = new Set<SpeechNoticeListener>();
 
   constructor() {
     if (typeof window !== "undefined") {
       this.initAudioElements();
       this.initWebSpeechVoices();
     }
+  }
+
+  public onSpeechNotice(listener: SpeechNoticeListener): () => void {
+    this.noticeListeners.add(listener);
+    return () => {
+      this.noticeListeners.delete(listener);
+    };
+  }
+
+  private emitNotice(message: string, tone: "info" | "warning" = "info"): void {
+    const notice: SpeechNotice = {
+      id: ++this.noticeSeq,
+      message,
+      tone,
+    };
+    this.noticeListeners.forEach((fn) => {
+      try {
+        fn(notice);
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  private hasSpeechSynthesisSupport(): boolean {
+    return (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      typeof window.speechSynthesis !== "undefined" &&
+      typeof SpeechSynthesisUtterance !== "undefined"
+    );
   }
 
   private initAudioElements(): void {
@@ -147,85 +253,103 @@ class JapaneseAudioEngine {
     this.speechAudio.volume = 1.0;
   }
 
-  private initWebSpeechVoices(): void {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const load = () => {
-      this.cachedJaVoice = this.pickBestJapaneseVoice();
-    };
-    load();
+  private refreshVoices(): {
+    voices: SpeechSynthesisVoice[];
+    jaVoice: SpeechSynthesisVoice | null;
+  } {
+    if (!this.hasSpeechSynthesisSupport()) {
+      this.voicesCount = 0;
+      this.cachedJaVoice = null;
+      return { voices: [], jaVoice: null };
+    }
+    let voices: SpeechSynthesisVoice[] = [];
     try {
-      window.speechSynthesis.addEventListener("voiceschanged", load);
+      voices = window.speechSynthesis.getVoices() || [];
+    } catch {
+      voices = [];
+    }
+    this.voicesCount = voices.length;
+    this.cachedJaVoice = selectBestJapaneseVoice(voices);
+    return { voices, jaVoice: this.cachedJaVoice };
+  }
+
+  private initWebSpeechVoices(): void {
+    if (!this.hasSpeechSynthesisSupport()) return;
+    const handleVoicesChanged = () => {
+      this.refreshVoices();
+    };
+    handleVoicesChanged();
+    try {
+      window.speechSynthesis.addEventListener(
+        "voiceschanged",
+        handleVoicesChanged
+      );
     } catch {
       try {
-        window.speechSynthesis.onvoiceschanged = load;
+        window.speechSynthesis.onvoiceschanged = handleVoicesChanged;
       } catch {
         // Ignore browsers that disallow assigning onvoiceschanged
       }
     }
   }
 
-  private pickBestJapaneseVoice(): SpeechSynthesisVoice | null {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return null;
+  /**
+   * Waits briefly for browsers where `getVoices()` returns `[]` initially until `voiceschanged` fires.
+   */
+  private waitForVoicesReady(timeoutMs = 500): Promise<{
+    voices: SpeechSynthesisVoice[];
+    jaVoice: SpeechSynthesisVoice | null;
+  }> {
+    const immediate = this.refreshVoices();
+    if (immediate.voices.length > 0 || !this.hasSpeechSynthesisSupport()) {
+      return Promise.resolve(immediate);
     }
-    let voices: SpeechSynthesisVoice[] = [];
-    try {
-      voices = window.speechSynthesis.getVoices() || [];
-    } catch {
-      return null;
-    }
-    if (voices.length === 0) return null;
 
-    const jaVoices = voices.filter((v) => {
-      const lang = (v.lang || "").toLowerCase().replace("_", "-");
-      return lang === "ja-jp" || lang.startsWith("ja");
+    return new Promise((resolve) => {
+      const synth = window.speechSynthesis;
+      let done = false;
+
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timerId);
+        try {
+          synth.removeEventListener("voiceschanged", onChanged);
+        } catch {
+          // Ignore
+        }
+        resolve(this.refreshVoices());
+      };
+
+      const onChanged = () => {
+        const res = this.refreshVoices();
+        if (res.voices.length > 0) {
+          finish();
+        }
+      };
+
+      try {
+        synth.addEventListener("voiceschanged", onChanged);
+      } catch {
+        // Fallback timeout below will still re-check getVoices()
+      }
+
+      const timerId = window.setTimeout(finish, timeoutMs);
     });
-    if (jaVoices.length === 0) return null;
-
-    const localJa = jaVoices.filter((v) => v.localService);
-    const pool = localJa.length > 0 ? localJa : jaVoices;
-
-    const preferred = [
-      /kyoko/i,
-      /o-ren/i,
-      /hattori/i,
-      /nanami/i,
-      /haruka/i,
-      /google\s*日本語/i,
-      /google.*japanese/i,
-    ];
-    for (const pat of preferred) {
-      const found = pool.find((v) => pat.test(v.name));
-      if (found) return found;
-    }
-    return pool[0];
-  }
-
-  private sanitizeForSpeech(rawText: string): string {
-    return sanitizePlainText(
-      rawText
-        .replace(/\s*[（(][^）)]*[）)]\s*/g, "")
-        .replace(/[＿_]+/g, " ")
-        .replace(/\s*\/\s*.*$/, "")
-        .replace(/[…]+/g, ""),
-      180
-    );
   }
 
   /**
-   * Keeps audio elements ready on user interaction (especially helpful on iOS Safari).
+   * Keeps audio elements & voice list ready on user interaction (especially helpful on iOS Safari).
    */
   public unlock(): void {
     if (typeof window === "undefined") return;
     this.initAudioElements();
-    if ("speechSynthesis" in window) {
+    if (this.hasSpeechSynthesisSupport()) {
       try {
         if (window.speechSynthesis.paused) {
           window.speechSynthesis.resume();
         }
-        if (!this.cachedJaVoice) {
-          this.cachedJaVoice = this.pickBestJapaneseVoice();
-        }
+        this.refreshVoices();
       } catch {
         // Ignore
       }
@@ -242,11 +366,9 @@ class JapaneseAudioEngine {
         // Ignore
       }
     }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (this.hasSpeechSynthesisSupport()) {
       try {
-        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-          window.speechSynthesis.cancel();
-        }
+        window.speechSynthesis.cancel();
         this.activeUtterance = null;
       } catch {
         // Ignore
@@ -254,10 +376,6 @@ class JapaneseAudioEngine {
     }
   }
 
-  /**
-   * Fetches same-origin `/api/tts` MP3 into a local Blob URL for instant zero-latency playback.
-   * Automatically disables server fetch if running on static hosting (e.g., GitHub Pages).
-   */
   private fetchServerTtsBlob(cleanText: string): Promise<string | null> {
     if (this.serverTtsAvailable === false) {
       return Promise.resolve(null);
@@ -272,7 +390,6 @@ class JapaneseAudioEngine {
       .then(async (res) => {
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
         if (!res.ok || !contentType.includes("audio")) {
-          // On GitHub Pages static hosting, /api/tts returns 404 or index.html
           if (res.status === 404 || contentType.includes("text/html")) {
             this.serverTtsAvailable = false;
           }
@@ -285,7 +402,10 @@ class JapaneseAudioEngine {
         this.ttsBlobCache.set(cleanText, blobUrl);
         return blobUrl;
       })
-      .catch(() => null)
+      .catch(() => {
+        this.serverTtsAvailable = false;
+        return null;
+      })
       .finally(() => {
         this.ttsInFlight.delete(cleanText);
       });
@@ -295,11 +415,13 @@ class JapaneseAudioEngine {
   }
 
   /**
-   * Preloads Japanese MP3 audio for upcoming options while the learner reads the question,
-   * so clicking an answer or speaker button plays with 0ms delay!
+   * Warms up voice list (and optional `/api/tts` cache ONLY when local ja-JP voice is unavailable).
    */
   public preloadJapanese(text: string): void {
-    const cleanText = this.sanitizeForSpeech(text);
+    if (typeof window === "undefined") return;
+    const { jaVoice } = this.refreshVoices();
+    if (jaVoice) return;
+    const cleanText = sanitizeJapaneseSpeechText(text);
     if (!cleanText || this.serverTtsAvailable === false) return;
     if (this.ttsBlobCache.has(cleanText)) return;
     void this.fetchServerTtsBlob(cleanText);
@@ -308,8 +430,7 @@ class JapaneseAudioEngine {
   private playUrlOnSpeechAudio(
     url: string,
     rate: number,
-    seq: number,
-    noReferrer = false
+    seq: number
   ): Promise<boolean> {
     return new Promise((resolve) => {
       if (seq !== this.speakSeq) {
@@ -338,11 +459,7 @@ class JapaneseAudioEngine {
 
       try {
         audio.pause();
-        if (noReferrer) {
-          audio.setAttribute("referrerpolicy", "no-referrer");
-        } else {
-          audio.removeAttribute("referrerpolicy");
-        }
+        audio.removeAttribute("referrerpolicy");
         audio.src = url;
         audio.playbackRate = Math.max(0.75, Math.min(1.25, rate));
         audio.volume = 1.0;
@@ -362,99 +479,222 @@ class JapaneseAudioEngine {
     });
   }
 
-  private speakViaWebSpeechFallback(cleanText: string, rate: number): void {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  private async tryServerFallbackOrNotify(
+    cleanText: string,
+    rate: number,
+    seq: number,
+    reason: "unsupported" | "no_ja_voice" | "playback_error",
+    silentIfUnavailable: boolean
+  ): Promise<void> {
+    if (seq !== this.speakSeq) return;
+
+    // Try same-origin `/api/tts` only if backend endpoint exists (e.g., dev server)
+    if (this.serverTtsAvailable !== false) {
+      const cachedBlob = this.ttsBlobCache.get(cleanText);
+      const urlToPlay =
+        cachedBlob || (await this.fetchServerTtsBlob(cleanText));
+      if (seq !== this.speakSeq) return;
+      if (urlToPlay) {
+        const ok = await this.playUrlOnSpeechAudio(urlToPlay, rate, seq);
+        if (ok) return;
+      }
+    }
+
+    if (seq !== this.speakSeq || silentIfUnavailable) return;
+
+    if (reason === "unsupported") {
+      this.emitNotice(
+        "Trình duyệt hiện tại chưa hỗ trợ đọc phát âm (SpeechSynthesis).",
+        "warning"
+      );
+    } else if (reason === "no_ja_voice") {
+      this.emitNotice(
+        "Thiết bị chưa có giọng đọc tiếng Nhật (ja-JP). Hãy bật giọng Nhật trong cài đặt máy để nghe phát âm.",
+        "info"
+      );
+    } else {
+      this.emitNotice(
+        "Không thể phát âm tiếng Nhật lúc này — hãy kiểm tra âm lượng hoặc giọng đọc ja-JP.",
+        "warning"
+      );
+    }
+  }
+
+  private speakWithWebSpeechVoice(
+    cleanText: string,
+    jaVoice: SpeechSynthesisVoice,
+    rate: number,
+    seq: number,
+    silentIfUnavailable: boolean
+  ): boolean {
+    if (!this.hasSpeechSynthesisSupport() || seq !== this.speakSeq) {
+      return false;
+    }
+
     try {
       const synth = window.speechSynthesis;
-      if (synth.speaking || synth.pending) {
-        synth.cancel();
-      }
+      // Always clear any stalled or queued utterance before speaking
+      synth.cancel();
       if (synth.paused) {
         synth.resume();
       }
-      if (!this.cachedJaVoice) {
-        this.cachedJaVoice = this.pickBestJapaneseVoice();
-      }
 
       const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.lang = "ja-JP";
-      utterance.rate = rate;
+      utterance.lang = jaVoice.lang || "ja-JP";
+      utterance.voice = jaVoice;
+      utterance.rate = Math.max(0.75, Math.min(1.25, rate));
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
-      if (this.cachedJaVoice) {
-        utterance.voice = this.cachedJaVoice;
-      }
+
       utterance.onend = () => {
-        if (this.activeUtterance === utterance) this.activeUtterance = null;
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null;
+        }
       };
-      utterance.onerror = () => {
-        if (this.activeUtterance === utterance) this.activeUtterance = null;
+
+      utterance.onerror = (event) => {
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null;
+        }
+        const errCode = (event?.error || "").toLowerCase();
+        // Ignore expected cancellations when user rapidly taps another speaker button
+        if (errCode === "canceled" || errCode === "interrupted") {
+          return;
+        }
+        if (seq === this.speakSeq) {
+          void this.tryServerFallbackOrNotify(
+            cleanText,
+            rate,
+            seq,
+            errCode === "language-unavailable" || errCode === "voice-unavailable"
+              ? "no_ja_voice"
+              : "playback_error",
+            silentIfUnavailable
+          );
+        }
       };
+
       this.activeUtterance = utterance;
       synth.speak(utterance);
+      return true;
     } catch {
-      // Fail gracefully
+      return false;
     }
   }
 
   /**
-   * Speaks Japanese naturally with guaranteed playback:
-   * 1) Instant cached Blob URL (preloaded from `/api/tts`) -> 0ms delay!
-   * 2) Live `/api/tts` MP3 stream (same-origin, works in all iframes & OSes)
-   * 3) Direct Google Translate TTS MP3 (`no-referrer`, works on GitHub Pages static hosting!)
-   * 4) Native Web Speech API (`ja-JP`) offline fallback
+   * Speaks Japanese cleanly via native `window.speechSynthesis` (ja-JP):
+   * 1) Sanitizes the Japanese text (removes control chars, blanks, extra whitespace).
+   * 2) Re-checks `getVoices()` on tap (and waits briefly for `voiceschanged` if empty initially).
+   * 3) Calls `speechSynthesis.cancel()` before `speak()` to avoid stuck audio queues.
+   * 4) Shows a gentle notice if `speechSynthesis` is unsupported or no `ja`/`ja-JP` voice exists.
    */
-  public speakJapanese(text: string, rate = 0.96): void {
+  public speakJapanese(
+    text: string,
+    optionsOrRate: number | SpeakJapaneseOptions = 0.96
+  ): void {
     if (typeof window === "undefined") return;
-    const cleanText = this.sanitizeForSpeech(text);
+    const cleanText = sanitizeJapaneseSpeechText(text);
     if (!cleanText) return;
+
+    const rate =
+      typeof optionsOrRate === "number"
+        ? optionsOrRate
+        : optionsOrRate.rate ?? 0.96;
+    const silentIfUnavailable =
+      typeof optionsOrRate === "number"
+        ? false
+        : Boolean(optionsOrRate.silentIfUnavailable);
 
     this.initAudioElements();
     const seq = ++this.speakSeq;
 
-    // 1. Instant synchronous playback if already preloaded into memory Blob URL
-    const cachedBlobUrl = this.ttsBlobCache.get(cleanText);
-    if (cachedBlobUrl) {
-      void this.playUrlOnSpeechAudio(cachedBlobUrl, rate, seq).then((ok) => {
-        if (!ok && seq === this.speakSeq) {
-          this.speakViaWebSpeechFallback(cleanText, rate);
-        }
-      });
-      return;
+    // Stop any prior audio element cleanly
+    if (this.speechAudio) {
+      try {
+        this.speechAudio.pause();
+        this.speechAudio.currentTime = 0;
+      } catch {
+        // Ignore
+      }
     }
 
-    // 2. Direct same-origin `/api/tts` stream (starts synchronously inside user tap!)
-    const tryDirectFallback = () => {
-      if (seq !== this.speakSeq) return;
-      const directGoogleTtsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ja&client=gtx&q=${encodeURIComponent(
-        cleanText
-      )}`;
-      void this.playUrlOnSpeechAudio(directGoogleTtsUrl, rate, seq, true).then(
-        (directOk) => {
-          if (!directOk && seq === this.speakSeq) {
-            this.speakViaWebSpeechFallback(cleanText, rate);
-          }
-        }
+    if (!this.hasSpeechSynthesisSupport()) {
+      void this.tryServerFallbackOrNotify(
+        cleanText,
+        rate,
+        seq,
+        "unsupported",
+        silentIfUnavailable
       );
-    };
+      return;
+    }
 
-    if (this.serverTtsAvailable !== false) {
-      const serverUrl = `/api/tts?q=${encodeURIComponent(cleanText)}`;
-      void this.playUrlOnSpeechAudio(serverUrl, rate, seq).then((ok) => {
-        if (ok) {
-          this.serverTtsAvailable = true;
-          // Also warm Blob cache in background for instant replays
-          void this.fetchServerTtsBlob(cleanText);
-        } else if (seq === this.speakSeq) {
-          this.serverTtsAvailable = false;
-          tryDirectFallback();
+    // Retry getVoices() right inside the user tap gesture
+    const { voices, jaVoice } = this.refreshVoices();
+
+    if (jaVoice) {
+      const started = this.speakWithWebSpeechVoice(
+        cleanText,
+        jaVoice,
+        rate,
+        seq,
+        silentIfUnavailable
+      );
+      if (!started) {
+        void this.tryServerFallbackOrNotify(
+          cleanText,
+          rate,
+          seq,
+          "playback_error",
+          silentIfUnavailable
+        );
+      }
+      return;
+    }
+
+    // If getVoices() returned [] on first tap, wait briefly for voiceschanged and retry
+    if (voices.length === 0) {
+      void this.waitForVoicesReady(500).then(({ jaVoice: loadedJaVoice }) => {
+        if (seq !== this.speakSeq) return;
+        if (loadedJaVoice) {
+          const started = this.speakWithWebSpeechVoice(
+            cleanText,
+            loadedJaVoice,
+            rate,
+            seq,
+            silentIfUnavailable
+          );
+          if (!started) {
+            void this.tryServerFallbackOrNotify(
+              cleanText,
+              rate,
+              seq,
+              "playback_error",
+              silentIfUnavailable
+            );
+          }
+          return;
         }
+        void this.tryServerFallbackOrNotify(
+          cleanText,
+          rate,
+          seq,
+          "no_ja_voice",
+          silentIfUnavailable
+        );
       });
       return;
     }
 
-    // 3. Static hosting path (GitHub Pages): direct TTS MP3 -> Web Speech API
-    tryDirectFallback();
+    // Voices are loaded on this device, but none match `ja` / `ja-JP`
+    void this.tryServerFallbackOrNotify(
+      cleanText,
+      rate,
+      seq,
+      "no_ja_voice",
+      silentIfUnavailable
+    );
   }
 
   private playSfx(kind: "correct" | "incorrect" | "finish"): void {

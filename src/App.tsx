@@ -36,7 +36,8 @@ import {
   signInWithNicknamePin,
   syncCompletedLessonToCloud,
 } from "./utils/cloudSync";
-import { audioEngine } from "./utils/audioEngine";
+import { audioEngine, SpeechNotice } from "./utils/audioEngine";
+import { VolumeX, X } from "lucide-react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TopicHubScreen } from "./components/TopicHubScreen";
 import { QuizScreen } from "./components/QuizScreen";
@@ -89,6 +90,22 @@ function GhienTiengNhatApp() {
 
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState<boolean>(false);
+  const [speechNotice, setSpeechNotice] = useState<SpeechNotice | null>(null);
+
+  useEffect(() => {
+    let hideTimer: number | null = null;
+    const unsubscribe = audioEngine.onSpeechNotice((notice) => {
+      setSpeechNotice(notice);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        setSpeechNotice((curr) => (curr?.id === notice.id ? null : curr));
+      }, 4200);
+    });
+    return () => {
+      unsubscribe();
+      if (hideTimer) window.clearTimeout(hideTimer);
+    };
+  }, []);
 
   // Silently restore latest cloud state on boot using saved hashed session key
   useEffect(() => {
@@ -408,6 +425,27 @@ function GhienTiengNhatApp() {
         onClose={() => setBadgeModalOpen(false)}
         profile={profile}
       />
+
+      {speechNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md pb-safe pointer-events-none"
+        >
+          <div className="pointer-events-auto animate-soft-pop rounded-2xl bg-[#2E2924]/95 text-[#FAF6EE] border border-[#564B3F] shadow-lg px-3.5 py-2.5 flex items-center gap-2.5 text-xs sm:text-[13px] leading-snug">
+            <VolumeX className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="flex-1 font-medium">{speechNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setSpeechNotice(null)}
+              aria-label="Đóng thông báo phát âm"
+              className="h-7 w-7 rounded-lg hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }
