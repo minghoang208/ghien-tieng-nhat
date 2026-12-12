@@ -1,0 +1,8 @@
+{
+  "name": "Ghiền tiếng Nhật",
+  "description": "app Ghiền tiếng Nhật",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

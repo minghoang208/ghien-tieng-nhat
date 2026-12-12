@@ -1,0 +1,352 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHashKey(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 10 && val.matches('^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$');
+    }
+
+    function isValidLevel(lvl) {
+      return lvl is string && lvl in ['Nhập môn', 'N5', 'N4', 'N3', 'N2', 'N1', 'Kaiwa'];
+    }
+
+    function isValidBadgeArray(arr) {
+      return arr is list
+        && arr.size() <= 15
+        && arr.hasOnly([5, 10, 15, 20, 30, 50, 100, 200, 365]);
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'currentStreak', 'longestStreak',
+          'lastCompletedDate', 'totalLessonsCompleted', 'lastTopicId',
+          'lastLevel', 'unlockedBadgeDays', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'currentStreak', 'longestStreak',
+          'lastCompletedDate', 'totalLessonsCompleted', 'lastTopicId',
+          'lastLevel', 'unlockedBadgeDays',
+          'freezeCount', 'lessonsCompletedToday', 'lessonsTodayDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 9999
+        && data.longestStreak is int && data.longestStreak >= data.currentStreak && data.longestStreak <= 9999
+        && isValidDateString(data.lastCompletedDate)
+        && data.totalLessonsCompleted is int && data.totalLessonsCompleted >= 0 && data.totalLessonsCompleted <= 100000
+        && data.lastTopicId is string && data.lastTopicId.size() <= 80 && data.lastTopicId.matches('^(|[a-zA-Z0-9_\\-]+)$')
+        && isValidLevel(data.lastLevel)
+        && isValidBadgeArray(data.unlockedBadgeDays)
+        && (!('freezeCount' in data) || (data.freezeCount is int && data.freezeCount >= 0 && data.freezeCount <= 3))
+        && (!('lessonsCompletedToday' in data) || (data.lessonsCompletedToday is int && data.lessonsCompletedToday >= 0 && data.lessonsCompletedToday <= 1000))
+        && (!('lessonsTodayDate' in data) || isValidDateString(data.lessonsTodayDate))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTopicProgress(data, expectedOwnerId, topicId) {
+      return data.keys().hasAll([
+          'ownerId', 'topicId', 'bestScore', 'bestPercent',
+          'attempts', 'lastPlayedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'topicId', 'bestScore', 'bestPercent',
+          'attempts', 'lastPlayedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == expectedOwnerId
+        && data.topicId is string && data.topicId == topicId && data.topicId.size() <= 80
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 10
+        && data.bestPercent is int && data.bestPercent >= 0 && data.bestPercent <= 100
+        && data.attempts is int && data.attempts >= 1 && data.attempts <= 100000
+        && data.lastPlayedDate is string && data.lastPlayedDate.size() == 10 && data.lastPlayedDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMistakeRecord(data, expectedOwnerId, questionId) {
+      return data.keys().hasAll([
+          'ownerId', 'questionId', 'topicId', 'level',
+          'wrongCount', 'lastWrongDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'questionId', 'topicId', 'level',
+          'wrongCount', 'lastWrongDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == expectedOwnerId
+        && data.questionId is string && data.questionId == questionId && data.questionId.size() <= 80
+        && data.topicId is string && data.topicId.size() >= 1 && data.topicId.size() <= 80 && data.topicId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidLevel(data.level)
+        && data.wrongCount is int && data.wrongCount >= 1 && data.wrongCount <= 99
+        && data.lastWrongDate is string && data.lastWrongDate.size() == 10 && data.lastWrongDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidEmailLearnerProfile(data, learnerKey) {
+      return data.keys().hasAll([
+          'learnerKey', 'displayAlias', 'currentStreak', 'longestStreak',
+          'lastCompletedDate', 'totalLessonsCompleted', 'lastTopicId',
+          'lastLevel', 'unlockedBadgeDays', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'learnerKey', 'displayAlias', 'currentStreak', 'longestStreak',
+          'lastCompletedDate', 'totalLessonsCompleted', 'lastTopicId',
+          'lastLevel', 'unlockedBadgeDays',
+          'freezeCount', 'lessonsCompletedToday', 'lessonsTodayDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.learnerKey is string && data.learnerKey == learnerKey
+        && data.displayAlias is string && data.displayAlias.size() >= 1 && data.displayAlias.size() <= 40
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 9999
+        && data.longestStreak is int && data.longestStreak >= data.currentStreak && data.longestStreak <= 9999
+        && isValidDateString(data.lastCompletedDate)
+        && data.totalLessonsCompleted is int && data.totalLessonsCompleted >= 0 && data.totalLessonsCompleted <= 100000
+        && data.lastTopicId is string && data.lastTopicId.size() <= 80 && data.lastTopicId.matches('^(|[a-zA-Z0-9_\\-]+)$')
+        && isValidLevel(data.lastLevel)
+        && isValidBadgeArray(data.unlockedBadgeDays)
+        && (!('freezeCount' in data) || (data.freezeCount is int && data.freezeCount >= 0 && data.freezeCount <= 3))
+        && (!('lessonsCompletedToday' in data) || (data.lessonsCompletedToday is int && data.lessonsCompletedToday >= 0 && data.lessonsCompletedToday <= 1000))
+        && (!('lessonsTodayDate' in data) || isValidDateString(data.lessonsTodayDate))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // 1. Authenticated Google Learner Profiles (/users/{userId})
+    // =========================================================================
+    match /users/{userId} {
+      allow list: if false;
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Record completed lesson & update streak / badges / freeze
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'currentStreak', 'longestStreak', 'lastCompletedDate',
+            'totalLessonsCompleted', 'lastTopicId', 'lastLevel',
+            'unlockedBadgeDays', 'freezeCount', 'lessonsCompletedToday',
+            'lessonsTodayDate', 'updatedAt'
+          ])
+          ||
+          // Action: Update display name or selected level
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'lastLevel', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      // Split-collection Private PII
+      match /private/{docId} {
+        allow list: if false;
+        allow get: if isValidId(userId) && docId == 'info' && isOwner(userId);
+        allow create: if isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if false;
+      }
+
+      // Per-topic score subcollection (Master Gate)
+      match /topicProgress/{topicId} {
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(topicId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(topicId)
+          && isOwner(userId)
+          && isValidTopicProgress(incoming(), userId, topicId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(topicId)
+          && isOwner(userId)
+          && isValidTopicProgress(incoming(), userId, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().bestScore >= existing().bestScore
+          && incoming().bestPercent >= existing().bestPercent
+          && incoming().attempts >= existing().attempts
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bestScore', 'bestPercent', 'attempts', 'lastPlayedDate', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if false;
+      }
+
+      // Mistakes Notebook subcollection
+      match /mistakes/{questionId} {
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(questionId)
+          && isOwner(userId)
+          && isValidMistakeRecord(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(questionId)
+          && isOwner(userId)
+          && isValidMistakeRecord(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'topicId', 'level', 'wrongCount', 'lastWrongDate', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId)
+          && isValidId(questionId)
+          && isOwner(userId);
+      }
+    }
+
+    // =========================================================================
+    // 2. Passwordless Email+CAPTCHA Sync Profiles (/learners/{learnerKey})
+    //    PII-free (keyed by 64-char SHA-256 hex digest of email, list forbidden)
+    // =========================================================================
+    match /learners/{learnerKey} {
+      allow list: if false;
+      allow get: if isValidHashKey(learnerKey);
+      allow create: if isValidHashKey(learnerKey)
+        && isValidEmailLearnerProfile(incoming(), learnerKey)
+        && incoming().createdAt == request.time;
+      allow update: if isValidHashKey(learnerKey)
+        && isValidEmailLearnerProfile(incoming(), learnerKey)
+        && incoming().learnerKey == existing().learnerKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().totalLessonsCompleted >= existing().totalLessonsCompleted
+        && incoming().longestStreak >= existing().longestStreak
+        && (
+          // Action: Record lesson, streak milestone & streak freeze
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'currentStreak', 'longestStreak', 'lastCompletedDate',
+            'totalLessonsCompleted', 'lastTopicId', 'lastLevel',
+            'unlockedBadgeDays', 'freezeCount', 'lessonsCompletedToday',
+            'lessonsTodayDate', 'updatedAt'
+          ])
+          ||
+          // Action: Update display alias or selected level
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayAlias', 'lastLevel', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /topicProgress/{topicId} {
+        allow list: if isValidHashKey(learnerKey) && resource.data.ownerId == learnerKey;
+        allow get: if isValidHashKey(learnerKey) && isValidId(topicId);
+        allow create: if isValidHashKey(learnerKey)
+          && isValidId(topicId)
+          && isValidTopicProgress(incoming(), learnerKey, topicId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/learners/$(learnerKey));
+        allow update: if isValidHashKey(learnerKey)
+          && isValidId(topicId)
+          && isValidTopicProgress(incoming(), learnerKey, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().bestScore >= existing().bestScore
+          && incoming().bestPercent >= existing().bestPercent
+          && incoming().attempts >= existing().attempts
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bestScore', 'bestPercent', 'attempts', 'lastPlayedDate', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/learners/$(learnerKey));
+        allow delete: if false;
+      }
+
+      match /mistakes/{questionId} {
+        allow list: if isValidHashKey(learnerKey) && resource.data.ownerId == learnerKey;
+        allow get: if isValidHashKey(learnerKey) && isValidId(questionId);
+        allow create: if isValidHashKey(learnerKey)
+          && isValidId(questionId)
+          && isValidMistakeRecord(incoming(), learnerKey, questionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/learners/$(learnerKey));
+        allow update: if isValidHashKey(learnerKey)
+          && isValidId(questionId)
+          && isValidMistakeRecord(incoming(), learnerKey, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'topicId', 'level', 'wrongCount', 'lastWrongDate', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/learners/$(learnerKey));
+        allow delete: if isValidHashKey(learnerKey) && isValidId(questionId);
+      }
+    }
+  }
+}

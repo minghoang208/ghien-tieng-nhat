@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile storing streak progress, active roadmap position, and unlocked milestone badges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Learner display name or email prefix."
+        },
+        "currentStreak": {
+          "type": "integer",
+          "description": "Current consecutive days with at least 1 completed lesson."
+        },
+        "longestStreak": {
+          "type": "integer",
+          "description": "All-time longest consecutive study streak."
+        },
+        "lastCompletedDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Local YYYY-MM-DD date string of the last completed lesson."
+        },
+        "totalLessonsCompleted": {
+          "type": "integer",
+          "description": "Total number of completed 10-question lessons."
+        },
+        "lastTopicId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Topic ID of the most recently completed lesson for roadmap continuation."
+        },
+        "lastLevel": {
+          "type": "string",
+          "enum": ["Nhập môn", "N5", "N4", "N3", "N2", "N1", "Kaiwa"],
+          "description": "Last studied JLPT/Kaiwa level."
+        },
+        "unlockedBadgeDays": {
+          "type": "array",
+          "description": "Bounded list (max 15) of unlocked streak milestone numbers (e.g., 5, 10, 15, 20, 30, 50, 100)."
+        },
+        "freezeCount": {
+          "type": "integer",
+          "description": "Stored Streak Freezes available (0..3). Earned at 10 lessons/day, automatically protects up to 3 consecutive missed days."
+        },
+        "lessonsCompletedToday": {
+          "type": "integer",
+          "description": "Number of lessons completed on lessonsTodayDate (0..1000)."
+        },
+        "lessonsTodayDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Local YYYY-MM-DD calendar date corresponding to lessonsCompletedToday."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "currentStreak",
+        "longestStreak",
+        "lastCompletedDate",
+        "totalLessonsCompleted",
+        "lastTopicId",
+        "lastLevel",
+        "unlockedBadgeDays",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private PII record storing verified learner email strictly accessible only by the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "TopicProgress": {
+      "title": "TopicProgress",
+      "description": "Per-topic best score and attempt history stored as a subcollection under a learner profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest score out of 10."
+        },
+        "bestPercent": {
+          "type": "integer",
+          "description": "Highest percentage score (0-100)."
+        },
+        "attempts": {
+          "type": "integer",
+          "description": "Total completed attempts for this topic."
+        },
+        "lastPlayedDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "topicId",
+        "bestScore",
+        "bestPercent",
+        "attempts",
+        "lastPlayedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MistakeRecord": {
+      "title": "MistakeRecord",
+      "description": "Tracked missed question reference stored in the learner's Mistakes Notebook subcollection for targeted review.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Nhập môn", "N5", "N4", "N3", "N2", "N1", "Kaiwa"]
+        },
+        "wrongCount": {
+          "type": "integer",
+          "description": "Remaining review weight / miss count (1..99)."
+        },
+        "lastWrongDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "questionId",
+        "topicId",
+        "level",
+        "wrongCount",
+        "lastWrongDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmailLearnerProfile": {
+      "title": "EmailLearnerProfile",
+      "description": "PII-free learner progress keyed by a 64-character SHA-256 hex digest of the learner's lowercase email for passwordless Email+CAPTCHA restore. Raw email is never stored here.",
+      "type": "object",
+      "properties": {
+        "learnerKey": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex hash of normalized email address."
+        },
+        "displayAlias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Non-PII display nickname (e.g., learner handle)."
+        },
+        "currentStreak": {
+          "type": "integer"
+        },
+        "longestStreak": {
+          "type": "integer"
+        },
+        "lastCompletedDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "totalLessonsCompleted": {
+          "type": "integer"
+        },
+        "lastTopicId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$"
+        },
+        "lastLevel": {
+          "type": "string",
+          "enum": ["Nhập môn", "N5", "N4", "N3", "N2", "N1", "Kaiwa"]
+        },
+        "unlockedBadgeDays": {
+          "type": "array"
+        },
+        "freezeCount": {
+          "type": "integer",
+          "description": "Stored Streak Freezes available (0..3)."
+        },
+        "lessonsCompletedToday": {
+          "type": "integer",
+          "description": "Number of lessons completed on lessonsTodayDate (0..1000)."
+        },
+        "lessonsTodayDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "learnerKey",
+        "displayAlias",
+        "currentStreak",
+        "longestStreak",
+        "lastCompletedDate",
+        "totalLessonsCompleted",
+        "lastTopicId",
+        "lastLevel",
+        "unlockedBadgeDays",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated learner profile for Google Sign-In users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Split-collection private PII store strictly restricted to the authenticated owner."
+    },
+    "/users/{userId}/topicProgress/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicProgress" },
+      "description": "Per-topic best scores for an authenticated Google learner."
+    },
+    "/users/{userId}/mistakes/{questionId}": {
+      "schema": { "$ref": "#/entities/MistakeRecord" },
+      "description": "Tracked missed questions for targeted review."
+    },
+    "/learners/{learnerKey}": {
+      "schema": { "$ref": "#/entities/EmailLearnerProfile" },
+      "description": "PII-free learner progress keyed by 64-char SHA-256 hash."
+    },
+    "/learners/{learnerKey}/topicProgress/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicProgress" },
+      "description": "Per-topic best scores for a learner."
+    },
+    "/learners/{learnerKey}/mistakes/{questionId}": {
+      "schema": { "$ref": "#/entities/MistakeRecord" },
+      "description": "Tracked missed questions for a learner's Mistakes Notebook."
+    }
+  }
+}
