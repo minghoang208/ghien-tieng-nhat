@@ -161,9 +161,13 @@ export function isSafeAudioSourceUrl(rawUrl: unknown): boolean {
 
   try {
     const parsed = new URL(trimmed);
+    const allowedHosts = new Set([
+      "translate.google.com",
+      "translate.googleapis.com",
+    ]);
     return (
       parsed.protocol === "https:" &&
-      parsed.hostname === "translate.googleapis.com" &&
+      allowedHosts.has(parsed.hostname) &&
       parsed.pathname === "/translate_tts"
     );
   } catch {

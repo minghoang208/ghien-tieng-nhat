@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   Clock,
   Infinity as InfinityIcon,
+  Loader2,
   Volume2,
   VolumeX,
   X,
@@ -13,6 +14,7 @@ import confetti from "canvas-confetti";
 import { AnswerRecord, QuizOption, QuizQuestion, QuizTopic } from "../types";
 import { TOPIC_THEMES } from "../utils/themeStyles";
 import {
+  SpeechPlaybackState,
   audioEngine,
   extractJapaneseForSpeech,
   hasJapaneseChars,
@@ -108,15 +110,18 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   const [remainingSeconds, setRemainingSeconds] = useState<number>(
     QUESTION_TIMER_SECONDS
   );
-  const [speakingSlot, setSpeakingSlot] = useState<
-    "A" | "B" | "answer" | "prompt" | "expA" | "expB" | null
-  >(null);
+  const [playback, setPlayback] = useState<SpeechPlaybackState>({
+    slotId: null,
+    status: "idle",
+  });
 
   const isAnswered = selectedOption !== null || timedOut;
   const currentQuestion = sessionQuestions[currentIndex];
   const theme = TOPIC_THEMES[topic.themeColor];
 
-  const speakTimeoutRef = useRef<number | null>(null);
+  useEffect(() => {
+    return audioEngine.onPlaybackState(setPlayback);
+  }, []);
 
   const triggerSpeakText = useCallback(
     (
@@ -126,14 +131,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     ) => {
       if (!text) return;
       audioEngine.unlock();
-      audioEngine.speakJapanese(text, { silentIfUnavailable });
-      setSpeakingSlot(slot);
-      if (speakTimeoutRef.current) {
-        window.clearTimeout(speakTimeoutRef.current);
-      }
-      speakTimeoutRef.current = window.setTimeout(() => {
-        setSpeakingSlot(null);
-      }, 1150);
+      audioEngine.speakJapanese(text, { silentIfUnavailable, slotId: slot });
     },
     []
   );
@@ -148,6 +146,23 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     },
     [triggerSpeakText]
   );
+
+  const renderSpeakerIcon = (
+    slot: "A" | "B" | "answer" | "prompt" | "expA" | "expB",
+    sizeClass = "w-4 h-4"
+  ) => {
+    if (playback.slotId === slot && playback.status === "loading") {
+      return <Loader2 className={`${sizeClass} animate-spin`} />;
+    }
+    if (playback.slotId === slot && playback.status === "playing") {
+      return <Volume2 className={`${sizeClass} animate-pulse`} />;
+    }
+    return <Volume2 className={sizeClass} />;
+  };
+
+  const isSlotActive = (
+    slot: "A" | "B" | "answer" | "prompt" | "expA" | "expB"
+  ) => playback.slotId === slot && playback.status !== "idle";
 
   const promptSpeechText = useMemo(() => {
     if (!currentQuestion || !hasJapaneseChars(currentQuestion.promptJp)) {
@@ -167,9 +182,6 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   useEffect(() => {
     return () => {
       audioEngine.stopSpeech();
-      if (speakTimeoutRef.current) {
-        window.clearTimeout(speakTimeoutRef.current);
-      }
     };
   }, []);
 
@@ -254,7 +266,6 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     setSelectedOption(null);
     setTimedOut(false);
     setRemainingSeconds(QUESTION_TIMER_SECONDS);
-    setSpeakingSlot(null);
   }, [currentIndex, onFinish, records, totalQuestions]);
 
   // Keyboard shortcuts for iPad keyboard / desktop convenience
@@ -315,7 +326,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
       }
     }
 
-    const isSpeakingThis = speakingSlot === slot;
+    const isSpeakingThis = isSlotActive(slot);
     const showRomajiStrip = showFurigana || isAnswered;
 
     return (
@@ -345,14 +356,15 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           <button
             type="button"
             aria-label={`Nghe phát âm đáp án ${slot}`}
+            aria-busy={playback.slotId === slot && playback.status === "loading"}
             onClick={() => triggerSpeak(option, slot)}
-            className={`relative z-20 inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500 ${
+            className={`relative z-20 inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full transition-all shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500 ${
               isSpeakingThis
-                ? "bg-sky-500 text-white"
+                ? "bg-sky-500 text-white ring-2 ring-sky-200"
                 : "bg-slate-100/90 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
             }`}
           >
-            <Volume2 className="w-4 h-4" />
+            {renderSpeakerIcon(slot, "w-4 h-4")}
           </button>
         </div>
 
@@ -560,14 +572,18 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                   type="button"
                   onClick={() => triggerSpeakText(promptSpeechText, "prompt")}
                   aria-label="Nghe phát âm câu hỏi tiếng Nhật"
+                  aria-busy={
+                    playback.slotId === "prompt" &&
+                    playback.status === "loading"
+                  }
                   title="Nghe phát âm tiếng Nhật"
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500 ${
-                    speakingSlot === "prompt"
-                      ? "bg-sky-500 text-white"
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-all shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500 ${
+                    isSlotActive("prompt")
+                      ? "bg-sky-500 text-white ring-2 ring-sky-200"
                       : "bg-slate-100 text-slate-600 hover:bg-sky-100 hover:text-sky-700"
                   }`}
                 >
-                  <Volume2 className="w-3.5 h-3.5" />
+                  {renderSpeakerIcon("prompt", "w-3.5 h-3.5")}
                 </button>
               )}
             </div>
@@ -619,14 +635,26 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => triggerSpeak(correctOpt, "answer")}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
-                        speakingSlot === "answer"
-                          ? "bg-sky-500 text-white"
+                      aria-busy={
+                        playback.slotId === "answer" &&
+                        playback.status === "loading"
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                        isSlotActive("answer")
+                          ? "bg-sky-500 text-white ring-2 ring-sky-200"
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>Nghe đáp án</span>
+                      {renderSpeakerIcon("answer", "w-3.5 h-3.5")}
+                      <span>
+                        {playback.slotId === "answer" &&
+                        playback.status === "loading"
+                          ? "Đang tải..."
+                          : playback.slotId === "answer" &&
+                            playback.status === "playing"
+                          ? "Đang phát..."
+                          : "Nghe đáp án"}
+                      </span>
                     </button>
                   </div>
 
@@ -648,13 +676,17 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                         type="button"
                         onClick={() => triggerSpeak(currentQuestion.optionA, "expA")}
                         aria-label="Nghe đáp án A"
-                        className={`h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                          speakingSlot === "expA"
-                            ? "bg-sky-500 text-white"
+                        aria-busy={
+                          playback.slotId === "expA" &&
+                          playback.status === "loading"
+                        }
+                        className={`h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          isSlotActive("expA")
+                            ? "bg-sky-500 text-white ring-2 ring-sky-200"
                             : "bg-white text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                         }`}
                       >
-                        <Volume2 className="w-3.5 h-3.5" />
+                        {renderSpeakerIcon("expA", "w-3.5 h-3.5")}
                       </button>
                     </div>
 
@@ -674,13 +706,17 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                         type="button"
                         onClick={() => triggerSpeak(currentQuestion.optionB, "expB")}
                         aria-label="Nghe đáp án B"
-                        className={`h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                          speakingSlot === "expB"
-                            ? "bg-sky-500 text-white"
+                        aria-busy={
+                          playback.slotId === "expB" &&
+                          playback.status === "loading"
+                        }
+                        className={`h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          isSlotActive("expB")
+                            ? "bg-sky-500 text-white ring-2 ring-sky-200"
                             : "bg-white text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                         }`}
                       >
-                        <Volume2 className="w-3.5 h-3.5" />
+                        {renderSpeakerIcon("expB", "w-3.5 h-3.5")}
                       </button>
                     </div>
                   </div>

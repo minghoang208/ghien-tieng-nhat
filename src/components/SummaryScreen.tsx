@@ -20,6 +20,7 @@ import {
   Check,
   Download,
   Share2,
+  Loader2,
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import {
@@ -35,6 +36,7 @@ import {
 } from "../types";
 import { TOPIC_THEMES } from "../utils/themeStyles";
 import {
+  SpeechPlaybackState,
   audioEngine,
   extractJapaneseForSpeech,
   hasJapaneseChars,
@@ -219,6 +221,14 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
   const [downloadState, setDownloadState] = useState<
     "idle" | "saving" | "done" | "error"
   >("idle");
+  const [playback, setPlayback] = useState<SpeechPlaybackState>({
+    slotId: null,
+    status: "idle",
+  });
+
+  useEffect(() => {
+    return audioEngine.onPlaybackState(setPlayback);
+  }, []);
 
   const theme = TOPIC_THEMES[topic.themeColor];
   const praise = getPraiseByScore(score100, topic.isMistakeReview);
@@ -299,17 +309,32 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
     return () => audioEngine.stopSpeech();
   }, [score100, soundEnabled, newlyUnlocked.length, freezeEarnedThisLesson]);
 
-  const speakOpt = (opt: QuizOption) => {
+  const speakOpt = (opt: QuizOption, slotId: string) => {
     audioEngine.unlock();
-    audioEngine.speakJapanese(opt.speechText || opt.furigana || opt.kanji);
+    audioEngine.speakJapanese(opt.speechText || opt.furigana || opt.kanji, {
+      slotId,
+    });
   };
 
-  const speakPrompt = (promptJp: string) => {
+  const speakPrompt = (promptJp: string, slotId: string) => {
     const clean = extractJapaneseForSpeech(promptJp);
     if (!clean) return;
     audioEngine.unlock();
-    audioEngine.speakJapanese(clean);
+    audioEngine.speakJapanese(clean, { slotId });
   };
+
+  const renderSpeakerIcon = (slotId: string, sizeClass = "w-4 h-4") => {
+    if (playback.slotId === slotId && playback.status === "loading") {
+      return <Loader2 className={`${sizeClass} animate-spin`} />;
+    }
+    if (playback.slotId === slotId && playback.status === "playing") {
+      return <Volume2 className={`${sizeClass} animate-pulse`} />;
+    }
+    return <Volume2 className={sizeClass} />;
+  };
+
+  const isSlotActive = (slotId: string) =>
+    playback.slotId === slotId && playback.status !== "idle";
 
   const handleCopyShare = async () => {
     const text = buildShareSummaryText(sharePayload);
@@ -995,11 +1020,28 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
                             {hasSpeakablePrompt && (
                               <button
                                 type="button"
-                                onClick={() => speakPrompt(rec.question.promptJp)}
+                                onClick={() =>
+                                  speakPrompt(
+                                    rec.question.promptJp,
+                                    `prompt-${rec.question.id}`
+                                  )
+                                }
                                 aria-label="Nghe câu ví dụ tiếng Nhật"
-                                className="h-6 w-6 rounded-md bg-slate-100 hover:bg-sky-100 hover:text-sky-700 text-slate-500 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                aria-busy={
+                                  playback.slotId ===
+                                    `prompt-${rec.question.id}` &&
+                                  playback.status === "loading"
+                                }
+                                className={`h-6 w-6 rounded-md inline-flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                                  isSlotActive(`prompt-${rec.question.id}`)
+                                    ? "bg-sky-500 text-white ring-2 ring-sky-200"
+                                    : "bg-slate-100 hover:bg-sky-100 hover:text-sky-700 text-slate-500"
+                                }`}
                               >
-                                <Volume2 className="w-3.5 h-3.5" />
+                                {renderSpeakerIcon(
+                                  `prompt-${rec.question.id}`,
+                                  "w-3.5 h-3.5"
+                                )}
                               </button>
                             )}
                           </div>
@@ -1027,11 +1069,28 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
                             {!rec.timedOut && chosenOpt && (
                               <button
                                 type="button"
-                                onClick={() => speakOpt(chosenOpt)}
+                                onClick={() =>
+                                  speakOpt(
+                                    chosenOpt,
+                                    `chosen-${rec.question.id}`
+                                  )
+                                }
                                 aria-label={`Nghe đáp án đã chọn ${chosenOpt.kanji}`}
-                                className="h-6 w-6 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                aria-busy={
+                                  playback.slotId ===
+                                    `chosen-${rec.question.id}` &&
+                                  playback.status === "loading"
+                                }
+                                className={`h-6 w-6 rounded-md inline-flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                                  isSlotActive(`chosen-${rec.question.id}`)
+                                    ? "bg-sky-500 text-white ring-2 ring-sky-200"
+                                    : "bg-rose-50 hover:bg-rose-100 text-rose-600"
+                                }`}
                               >
-                                <Volume2 className="w-3.5 h-3.5" />
+                                {renderSpeakerIcon(
+                                  `chosen-${rec.question.id}`,
+                                  "w-3.5 h-3.5"
+                                )}
                               </button>
                             )}
                           </div>
@@ -1044,11 +1103,24 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => speakOpt(correctOpt)}
+                        onClick={() =>
+                          speakOpt(correctOpt, `correct-${rec.question.id}`)
+                        }
                         aria-label={`Nghe phát âm ${correctOpt.kanji}`}
-                        className="h-10 w-10 rounded-xl bg-slate-100 hover:bg-sky-100 hover:text-sky-700 text-slate-600 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        aria-busy={
+                          playback.slotId === `correct-${rec.question.id}` &&
+                          playback.status === "loading"
+                        }
+                        className={`h-10 w-10 rounded-xl inline-flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          isSlotActive(`correct-${rec.question.id}`)
+                            ? "bg-sky-500 text-white ring-2 ring-sky-200"
+                            : "bg-slate-100 hover:bg-sky-100 hover:text-sky-700 text-slate-600"
+                        }`}
                       >
-                        <Volume2 className="w-4 h-4" />
+                        {renderSpeakerIcon(
+                          `correct-${rec.question.id}`,
+                          "w-4 h-4"
+                        )}
                       </button>
                     </div>
                   </div>

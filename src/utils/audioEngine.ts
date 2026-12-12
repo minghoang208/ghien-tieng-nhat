@@ -1,5 +1,5 @@
-// Native Web Speech API (ja-JP) Japanese Pronunciation + Synthesized WAV Sound Effects Engine
-// Works reliably across Cloudflare Pages, iOS/iPadOS Safari, Android Chrome, Edge, and desktop browsers.
+// Multi-tier Japanese Pronunciation (Web Speech ja-JP -> HTMLAudio TTS Fallback) + Synthesized WAV SFX Engine
+// Ensures learners hear natural Japanese pronunciation even when their device has no ja-JP OS voice installed.
 import { isSafeAudioSourceUrl, sanitizePlainText } from "./security";
 
 interface ToneNote {
@@ -16,12 +16,19 @@ export interface SpeechNotice {
   tone: "info" | "warning";
 }
 
+export interface SpeechPlaybackState {
+  slotId: string | null;
+  status: "idle" | "loading" | "playing";
+}
+
 export interface SpeakJapaneseOptions {
   rate?: number;
   silentIfUnavailable?: boolean;
+  slotId?: string;
 }
 
 type SpeechNoticeListener = (notice: SpeechNotice) => void;
+type PlaybackStateListener = (state: SpeechPlaybackState) => void;
 
 /**
  * Generates an in-memory 16-bit mono PCM WAV Blob URL from pure tone notes.
@@ -121,6 +128,17 @@ export function extractJapaneseForSpeech(rawText: string): string {
 }
 
 /**
+ * Builds the safe, ordered public `<audio>` TTS fallback URLs for a cleaned Japanese string.
+ */
+export function buildPublicJapaneseTtsUrls(cleanText: string): string[] {
+  const q = encodeURIComponent(cleanText);
+  return [
+    `https://translate.google.com/translate_tts?ie=UTF-8&tl=ja&client=tw-ob&q=${q}`,
+    `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ja&client=gtx&q=${q}`,
+  ];
+}
+
+/**
  * Picks the best available Japanese voice from a SpeechSynthesisVoice list,
  * prioritizing `ja-JP` or any `ja*` voice and high-quality local voices.
  */
@@ -171,18 +189,19 @@ class JapaneseAudioEngine {
     finish: null,
   };
 
-  // Optional same-origin `/api/tts` fallback (used only when device has no local ja-JP voice)
+  // Optional same-origin `/api/tts` cache (used when dev/server proxy is available)
   private ttsBlobCache = new Map<string, string>();
   private ttsInFlight = new Map<string, Promise<string | null>>();
   private serverTtsAvailable: boolean | null = null;
 
   private cachedJaVoice: SpeechSynthesisVoice | null = null;
-  private voicesCount = 0;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private speakSeq = 0;
   private noticeSeq = 0;
   private initialized = false;
+  private playbackState: SpeechPlaybackState = { slotId: null, status: "idle" };
   private noticeListeners = new Set<SpeechNoticeListener>();
+  private playbackListeners = new Set<PlaybackStateListener>();
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -196,6 +215,38 @@ class JapaneseAudioEngine {
     return () => {
       this.noticeListeners.delete(listener);
     };
+  }
+
+  public onPlaybackState(listener: PlaybackStateListener): () => void {
+    this.playbackListeners.add(listener);
+    try {
+      listener(this.playbackState);
+    } catch {
+      // Ignore
+    }
+    return () => {
+      this.playbackListeners.delete(listener);
+    };
+  }
+
+  private setPlaybackState(
+    slotId: string | null,
+    status: "idle" | "loading" | "playing"
+  ): void {
+    this.playbackState = { slotId, status };
+    this.playbackListeners.forEach((fn) => {
+      try {
+        fn(this.playbackState);
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  private clearPlaybackIfCurrent(seq: number): void {
+    if (seq === this.speakSeq) {
+      this.setPlaybackState(null, "idle");
+    }
   }
 
   private emitNotice(message: string, tone: "info" | "warning" = "info"): void {
@@ -258,7 +309,6 @@ class JapaneseAudioEngine {
     jaVoice: SpeechSynthesisVoice | null;
   } {
     if (!this.hasSpeechSynthesisSupport()) {
-      this.voicesCount = 0;
       this.cachedJaVoice = null;
       return { voices: [], jaVoice: null };
     }
@@ -268,7 +318,6 @@ class JapaneseAudioEngine {
     } catch {
       voices = [];
     }
-    this.voicesCount = voices.length;
     this.cachedJaVoice = selectBestJapaneseVoice(voices);
     return { voices, jaVoice: this.cachedJaVoice };
   }
@@ -296,7 +345,7 @@ class JapaneseAudioEngine {
   /**
    * Waits briefly for browsers where `getVoices()` returns `[]` initially until `voiceschanged` fires.
    */
-  private waitForVoicesReady(timeoutMs = 500): Promise<{
+  private waitForVoicesReady(timeoutMs = 420): Promise<{
     voices: SpeechSynthesisVoice[];
     jaVoice: SpeechSynthesisVoice | null;
   }> {
@@ -360,6 +409,9 @@ class JapaneseAudioEngine {
     this.speakSeq++;
     if (this.speechAudio) {
       try {
+        this.speechAudio.onplaying = null;
+        this.speechAudio.onended = null;
+        this.speechAudio.onerror = null;
         this.speechAudio.pause();
         this.speechAudio.currentTime = 0;
       } catch {
@@ -374,6 +426,7 @@ class JapaneseAudioEngine {
         // Ignore
       }
     }
+    this.setPlaybackState(null, "idle");
   }
 
   private fetchServerTtsBlob(cleanText: string): Promise<string | null> {
@@ -427,10 +480,16 @@ class JapaneseAudioEngine {
     void this.fetchServerTtsBlob(cleanText);
   }
 
+  /**
+   * Plays a validated audio URL via `<audio>` element with live playing/ended/error tracking
+   * and a timeout guard against stalled CORS/network responses.
+   */
   private playUrlOnSpeechAudio(
     url: string,
     rate: number,
-    seq: number
+    seq: number,
+    slotId: string | null,
+    noReferrer = false
   ): Promise<boolean> {
     return new Promise((resolve) => {
       if (seq !== this.speakSeq) {
@@ -448,76 +507,150 @@ class JapaneseAudioEngine {
         return;
       }
 
+      let started = false;
       let settled = false;
-      const done = (ok: boolean) => {
+
+      const clearStartHandlers = () => {
+        window.clearTimeout(startTimeout);
+      };
+
+      const fail = () => {
         if (settled) return;
         settled = true;
+        clearStartHandlers();
         audio.onplaying = null;
         audio.onerror = null;
-        resolve(ok);
+        audio.onended = null;
+        resolve(false);
       };
+
+      const markStarted = () => {
+        if (started) return;
+        started = true;
+        clearStartHandlers();
+        if (seq === this.speakSeq) {
+          this.setPlaybackState(slotId, "playing");
+        }
+        if (!settled) {
+          settled = true;
+          resolve(true);
+        }
+      };
+
+      // Guard against hung network/CORS requests so fallback advances cleanly
+      const startTimeout = window.setTimeout(() => {
+        if (!started) {
+          try {
+            audio.pause();
+          } catch {
+            // Ignore
+          }
+          fail();
+        }
+      }, 4500);
 
       try {
         audio.pause();
-        audio.removeAttribute("referrerpolicy");
+        if (noReferrer) {
+          audio.setAttribute("referrerpolicy", "no-referrer");
+        } else {
+          audio.removeAttribute("referrerpolicy");
+        }
         audio.src = url;
         audio.playbackRate = Math.max(0.75, Math.min(1.25, rate));
         audio.volume = 1.0;
 
-        audio.onplaying = () => done(true);
-        audio.onerror = () => done(false);
+        audio.onplaying = () => markStarted();
+        audio.onended = () => {
+          this.clearPlaybackIfCurrent(seq);
+        };
+        audio.onerror = () => {
+          if (!started) {
+            fail();
+          } else {
+            this.clearPlaybackIfCurrent(seq);
+          }
+        };
 
         const playPromise = audio.play();
         if (playPromise && typeof playPromise.then === "function") {
           playPromise
-            .then(() => done(true))
-            .catch(() => done(false));
+            .then(() => markStarted())
+            .catch(() => fail());
         }
       } catch {
-        done(false);
+        fail();
       }
     });
   }
 
-  private async tryServerFallbackOrNotify(
+  /**
+   * Automatic `<audio>` TTS fallback chain when device lacks a local `ja-JP` voice or Web Speech fails:
+   * 1) Cached / live same-origin `/api/tts` (if backend proxy is active)
+   * 2) Public Google Translate TTS (`translate.google.com`, `client=tw-ob`, `no-referrer`)
+   * 3) Secondary public Google Translate TTS (`translate.googleapis.com`, `client=gtx`, `no-referrer`)
+   * If all sources fail (e.g., offline or blocked network), emits a concise user-facing notice.
+   */
+  private async playAudioTtsFallbackChain(
     cleanText: string,
     rate: number,
     seq: number,
-    reason: "unsupported" | "no_ja_voice" | "playback_error",
+    slotId: string | null,
     silentIfUnavailable: boolean
   ): Promise<void> {
     if (seq !== this.speakSeq) return;
+    this.setPlaybackState(slotId, "loading");
 
-    // Try same-origin `/api/tts` only if backend endpoint exists (e.g., dev server)
+    // 1. Optional same-origin `/api/tts` (dev / full-stack mode)
     if (this.serverTtsAvailable !== false) {
       const cachedBlob = this.ttsBlobCache.get(cleanText);
-      const urlToPlay =
-        cachedBlob || (await this.fetchServerTtsBlob(cleanText));
-      if (seq !== this.speakSeq) return;
-      if (urlToPlay) {
-        const ok = await this.playUrlOnSpeechAudio(urlToPlay, rate, seq);
+      if (cachedBlob) {
+        const ok = await this.playUrlOnSpeechAudio(
+          cachedBlob,
+          rate,
+          seq,
+          slotId,
+          false
+        );
         if (ok) return;
+      } else {
+        const blobUrl = await this.fetchServerTtsBlob(cleanText);
+        if (seq !== this.speakSeq) return;
+        if (blobUrl) {
+          const ok = await this.playUrlOnSpeechAudio(
+            blobUrl,
+            rate,
+            seq,
+            slotId,
+            false
+          );
+          if (ok) return;
+        }
       }
     }
 
+    // 2. Public Japanese TTS endpoints via <audio> (no OS voice pack needed!)
+    const publicUrls = buildPublicJapaneseTtsUrls(cleanText);
+    for (const ttsUrl of publicUrls) {
+      if (seq !== this.speakSeq) return;
+      const ok = await this.playUrlOnSpeechAudio(
+        ttsUrl,
+        rate,
+        seq,
+        slotId,
+        true
+      );
+      if (ok) return;
+    }
+
+    // 3. All playback channels failed -> clear loading state and show compact indicator
+    this.clearPlaybackIfCurrent(seq);
     if (seq !== this.speakSeq || silentIfUnavailable) return;
 
-    if (reason === "unsupported") {
-      this.emitNotice(
-        "Trình duyệt hiện tại chưa hỗ trợ đọc phát âm (SpeechSynthesis).",
-        "warning"
-      );
-    } else if (reason === "no_ja_voice") {
-      this.emitNotice(
-        "Thiết bị chưa có giọng đọc tiếng Nhật (ja-JP). Hãy bật giọng Nhật trong cài đặt máy để nghe phát âm.",
-        "info"
-      );
-    } else {
-      this.emitNotice(
-        "Không thể phát âm tiếng Nhật lúc này — hãy kiểm tra âm lượng hoặc giọng đọc ja-JP.",
-        "warning"
-      );
-    }
+    this.emitNotice(
+      "Không thể phát âm tiếng Nhật lúc này — hãy kiểm tra kết nối mạng hoặc giọng đọc ja-JP.",
+      "warning"
+    );
   }
 
   private speakWithWebSpeechVoice(
@@ -525,6 +658,7 @@ class JapaneseAudioEngine {
     jaVoice: SpeechSynthesisVoice,
     rate: number,
     seq: number,
+    slotId: string | null,
     silentIfUnavailable: boolean
   ): boolean {
     if (!this.hasSpeechSynthesisSupport() || seq !== this.speakSeq) {
@@ -533,7 +667,7 @@ class JapaneseAudioEngine {
 
     try {
       const synth = window.speechSynthesis;
-      // Always clear any stalled or queued utterance before speaking
+      // Always flush prior/stalled speech queue before speaking
       synth.cancel();
       if (synth.paused) {
         synth.resume();
@@ -546,29 +680,48 @@ class JapaneseAudioEngine {
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
 
-      utterance.onend = () => {
+      // Mark active immediately (some mobile browsers don't always emit onstart)
+      this.setPlaybackState(slotId, "playing");
+
+      // Safety timer in case browser drops onend event on long/interrupted utterances
+      const endSafetyTimer = window.setTimeout(() => {
         if (this.activeUtterance === utterance) {
           this.activeUtterance = null;
+          this.clearPlaybackIfCurrent(seq);
+        }
+      }, 8000);
+
+      utterance.onstart = () => {
+        if (seq === this.speakSeq) {
+          this.setPlaybackState(slotId, "playing");
         }
       };
 
+      utterance.onend = () => {
+        window.clearTimeout(endSafetyTimer);
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null;
+        }
+        this.clearPlaybackIfCurrent(seq);
+      };
+
       utterance.onerror = (event) => {
+        window.clearTimeout(endSafetyTimer);
         if (this.activeUtterance === utterance) {
           this.activeUtterance = null;
         }
         const errCode = (event?.error || "").toLowerCase();
-        // Ignore expected cancellations when user rapidly taps another speaker button
+        // Ignore expected cancellations when learner taps another speaker button
         if (errCode === "canceled" || errCode === "interrupted") {
           return;
         }
         if (seq === this.speakSeq) {
-          void this.tryServerFallbackOrNotify(
+          // Seamlessly fall back to <audio> Japanese TTS if Web Speech errored
+          void this.playAudioTtsFallbackChain(
             cleanText,
             rate,
             seq,
-            errCode === "language-unavailable" || errCode === "voice-unavailable"
-              ? "no_ja_voice"
-              : "playback_error",
+            slotId,
             silentIfUnavailable
           );
         }
@@ -578,16 +731,16 @@ class JapaneseAudioEngine {
       synth.speak(utterance);
       return true;
     } catch {
+      this.clearPlaybackIfCurrent(seq);
       return false;
     }
   }
 
   /**
-   * Speaks Japanese cleanly via native `window.speechSynthesis` (ja-JP):
-   * 1) Sanitizes the Japanese text (removes control chars, blanks, extra whitespace).
-   * 2) Re-checks `getVoices()` on tap (and waits briefly for `voiceschanged` if empty initially).
-   * 3) Calls `speechSynthesis.cancel()` before `speak()` to avoid stuck audio queues.
-   * 4) Shows a gentle notice if `speechSynthesis` is unsupported or no `ja`/`ja-JP` voice exists.
+   * Speaks Japanese seamlessly with zero setup required from the learner:
+   * 1) Prefers native Web Speech API (`ja-JP`) if available on the device (handling `voiceschanged` & `cancel()`).
+   * 2) Automatically falls back to `<audio>` Japanese TTS if the device lacks a `ja-JP` voice or Web Speech fails.
+   * 3) Publishes real-time `loading`/`playing`/`idle` state to speaker buttons and shows a compact notice on failure.
    */
   public speakJapanese(
     text: string,
@@ -605,13 +758,18 @@ class JapaneseAudioEngine {
       typeof optionsOrRate === "number"
         ? false
         : Boolean(optionsOrRate.silentIfUnavailable);
+    const slotId =
+      typeof optionsOrRate === "number" ? null : optionsOrRate.slotId ?? null;
 
     this.initAudioElements();
     const seq = ++this.speakSeq;
 
-    // Stop any prior audio element cleanly
+    // Stop any prior HTMLAudio playback cleanly
     if (this.speechAudio) {
       try {
+        this.speechAudio.onplaying = null;
+        this.speechAudio.onended = null;
+        this.speechAudio.onerror = null;
         this.speechAudio.pause();
         this.speechAudio.currentTime = 0;
       } catch {
@@ -620,17 +778,17 @@ class JapaneseAudioEngine {
     }
 
     if (!this.hasSpeechSynthesisSupport()) {
-      void this.tryServerFallbackOrNotify(
+      void this.playAudioTtsFallbackChain(
         cleanText,
         rate,
         seq,
-        "unsupported",
+        slotId,
         silentIfUnavailable
       );
       return;
     }
 
-    // Retry getVoices() right inside the user tap gesture
+    // Re-check getVoices() right inside user tap gesture
     const { voices, jaVoice } = this.refreshVoices();
 
     if (jaVoice) {
@@ -639,23 +797,25 @@ class JapaneseAudioEngine {
         jaVoice,
         rate,
         seq,
+        slotId,
         silentIfUnavailable
       );
       if (!started) {
-        void this.tryServerFallbackOrNotify(
+        void this.playAudioTtsFallbackChain(
           cleanText,
           rate,
           seq,
-          "playback_error",
+          slotId,
           silentIfUnavailable
         );
       }
       return;
     }
 
-    // If getVoices() returned [] on first tap, wait briefly for voiceschanged and retry
+    // If getVoices() was initially empty, wait briefly for voiceschanged, then speak or fall back to <audio>
     if (voices.length === 0) {
-      void this.waitForVoicesReady(500).then(({ jaVoice: loadedJaVoice }) => {
+      this.setPlaybackState(slotId, "loading");
+      void this.waitForVoicesReady(420).then(({ jaVoice: loadedJaVoice }) => {
         if (seq !== this.speakSeq) return;
         if (loadedJaVoice) {
           const started = this.speakWithWebSpeechVoice(
@@ -663,36 +823,28 @@ class JapaneseAudioEngine {
             loadedJaVoice,
             rate,
             seq,
+            slotId,
             silentIfUnavailable
           );
-          if (!started) {
-            void this.tryServerFallbackOrNotify(
-              cleanText,
-              rate,
-              seq,
-              "playback_error",
-              silentIfUnavailable
-            );
-          }
-          return;
+          if (started) return;
         }
-        void this.tryServerFallbackOrNotify(
+        void this.playAudioTtsFallbackChain(
           cleanText,
           rate,
           seq,
-          "no_ja_voice",
+          slotId,
           silentIfUnavailable
         );
       });
       return;
     }
 
-    // Voices are loaded on this device, but none match `ja` / `ja-JP`
-    void this.tryServerFallbackOrNotify(
+    // Device has voices loaded, but none are Japanese -> immediately use <audio> TTS fallback!
+    void this.playAudioTtsFallbackChain(
       cleanText,
       rate,
       seq,
-      "no_ja_voice",
+      slotId,
       silentIfUnavailable
     );
   }
