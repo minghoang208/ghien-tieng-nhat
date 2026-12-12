@@ -381,10 +381,9 @@ service cloud.firestore {
     //    so outsiders can never read or scrape learner info.
     // =========================================================================
     match /roadmap_leads/{leadId} {
-      allow get, list: if false;
       allow create: if isValidId(leadId)
         && isValidRoadmapLead(incoming());
-      allow update, delete: if false;
+      allow read, update, delete: if false;
     }
   }
 }

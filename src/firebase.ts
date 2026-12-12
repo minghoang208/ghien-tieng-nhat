@@ -1,11 +1,21 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore, doc, getDocFromServer } from "firebase/firestore";
-import firebaseConfig from "../firebase-applet-config.json";
 
+const firebaseConfig = {
+  apiKey: "AIzaSyDXnHMhZoFCSmISCs1n4s0f3fboXPpYmNc",
+  authDomain: "ghien-tieng-nhat.firebaseapp.com",
+  projectId: "ghien-tieng-nhat",
+  storageBucket: "ghien-tieng-nhat.firebasestorage.app",
+  messagingSenderId: "75010814137",
+  appId: "1:75010814137:web:fdc83c09bb0eb3cf372b68",
+  measurementId: "G-CLS3HH6GPV",
+};
+
+// Note: Intentionally omit getAnalytics(app) to avoid conflicting with GTM-NW3VGH4V in index.html
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 
 export enum OperationType {
