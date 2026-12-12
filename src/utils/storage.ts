@@ -8,6 +8,7 @@ import {
   MistakesMap,
   ProgressMap,
   QuizTopic,
+  RoadmapProfile,
   TopicProgressRecord,
 } from "../types";
 import {
@@ -17,13 +18,19 @@ import {
   getLocalDateStr,
 } from "../data/badgesData";
 import { LEARNING_GOALS, LEVEL_ORDER } from "../data/quizData";
-import { formatSafeDisplayAlias, isSafeRecordKey } from "./security";
+import {
+  formatSafeDisplayAlias,
+  isSafeRecordKey,
+  parseContactEmailPhone,
+  sanitizeRoadmapName,
+} from "./security";
 
 const PROGRESS_KEY = "ghien_tieng_nhat_progress_v1";
 const PREFS_KEY = "ghien_tieng_nhat_prefs_v1";
 const PROFILE_KEY = "ghien_tieng_nhat_profile_v2";
 const SESSION_KEY = "ghien_tieng_nhat_session_v2";
 const MISTAKES_KEY = "ghien_tieng_nhat_mistakes_v1";
+const ROADMAP_PROFILE_KEY = "ghien_tieng_nhat_roadmap_profile_v1";
 
 export interface UserPrefs {
   selectedLevel: JlptLevel;
@@ -438,4 +445,52 @@ export function applyQuizRecordsToMistakes(
     reducedCount,
     recordedCount,
   };
+}
+
+export function loadRoadmapProfile(): RoadmapProfile | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(ROADMAP_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const name = sanitizeRoadmapName(parsed.name);
+    if (!name) return null;
+    const goalDef = LEARNING_GOALS.find((g) => g.id === parsed.goal);
+    if (!goalDef) return null;
+    const parsedContact = parseContactEmailPhone(
+      typeof parsed.contact === "string"
+        ? parsed.contact
+        : typeof parsed.email === "string" && parsed.email
+        ? parsed.email
+        : typeof parsed.phone === "string"
+        ? parsed.phone
+        : ""
+    );
+    return {
+      name,
+      contact: parsedContact.isValid ? parsedContact.contact : "",
+      email: parsedContact.isValid ? parsedContact.email : "",
+      phone: parsedContact.isValid ? parsedContact.phone : "",
+      goal: goalDef.id,
+      goalLabel: goalDef.label,
+      savedAt:
+        typeof parsed.savedAt === "string" && parsed.savedAt.length <= 40
+          ? parsed.savedAt
+          : getLocalDateStr(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoadmapProfile(profile: RoadmapProfile): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ROADMAP_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
 }

@@ -306,6 +306,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RoadmapLead": {
+      "title": "RoadmapLead",
+      "description": "Write-only learner roadmap profile submission storing learner display name, optional contact (email/phone), chosen Japanese learning goal, and server creation timestamp.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Sanitized learner name or display nickname."
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional email or phone number entered by the learner (empty string if omitted)."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$",
+          "description": "Normalized email address extracted from contact if provided, else empty string."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^(|[0-9+\\-().\\s]{7,25})$",
+          "description": "Normalized phone number extracted from contact if provided, else empty string."
+        },
+        "goal": {
+          "type": "string",
+          "enum": ["basic_kaiwa", "jlpt_n5", "jlpt_n4", "jlpt_n3", "jlpt_n2", "jlpt_n1"],
+          "description": "Selected Japanese learning roadmap goal ID."
+        },
+        "goalLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Human-readable Vietnamese label of the selected learning goal."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["roadmap_modal", "pin_profile_modal"],
+          "description": "UI entry point where the learner saved their roadmap profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the roadmap lead document was created."
+        }
+      },
+      "required": [
+        "name",
+        "contact",
+        "email",
+        "phone",
+        "goal",
+        "goalLabel",
+        "source",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -336,6 +397,10 @@
     "/learners/{learnerKey}/mistakes/{questionId}": {
       "schema": { "$ref": "#/entities/MistakeRecord" },
       "description": "Tracked missed questions for a learner's Mistakes Notebook."
+    },
+    "/roadmap_leads/{leadId}": {
+      "schema": { "$ref": "#/entities/RoadmapLead" },
+      "description": "Write-only (create-only) roadmap profile leads; read, list, update, and delete are strictly denied to prevent PII exposure."
     }
   }
 }

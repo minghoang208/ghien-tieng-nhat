@@ -235,3 +235,22 @@ export interface LessonCompletionOutcome {
   /** Number of mistakes newly added or incremented during this session */
   mistakesRecorded?: number;
 }
+
+export type RoadmapLeadSource = "roadmap_modal" | "pin_profile_modal";
+
+export interface RoadmapProfile {
+  /** Learner name or display nickname (1..60 chars) */
+  name: string;
+  /** Optional email or phone number (0..120 chars) */
+  contact: string;
+  /** Extracted email address if contact is an email, else empty string */
+  email: string;
+  /** Extracted phone number if contact is a phone number, else empty string */
+  phone: string;
+  /** Chosen learning roadmap goal */
+  goal: LearningGoalId;
+  /** Human-readable Vietnamese label of the selected goal */
+  goalLabel: string;
+  /** ISO date string of last local save */
+  savedAt: string;
+}

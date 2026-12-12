@@ -1,4 +1,5 @@
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -16,10 +17,12 @@ import {
   AuthSession,
   JlptLevel,
   LearnerProfile,
+  LearningGoalId,
   MilestoneDay,
   MistakeEntry,
   MistakesMap,
   ProgressMap,
+  RoadmapLeadSource,
   TopicProgressRecord,
 } from "../types";
 import {
@@ -28,14 +31,22 @@ import {
   computeUnlockedBadgeDays,
   getLocalDateStr,
 } from "../data/badgesData";
-import { LEVEL_ORDER } from "../data/quizData";
+import { LEARNING_GOALS, LEVEL_ORDER } from "../data/quizData";
 import {
   DISPLAY_ALIAS_MAX_LENGTH,
   formatSafeDisplayAlias,
   isSafeRecordKey,
+  parseContactEmailPhone,
   sanitizeNickname,
   sanitizePin4,
+  sanitizeRoadmapName,
 } from "./security";
+
+declare global {
+  interface Window {
+    gtag?: (...args: unknown[]) => void;
+  }
+}
 
 /**
  * Pure-JS SHA-256 fallback (RFC 6234) so key derivation works even in non-HTTPS or restricted contexts
@@ -889,5 +900,86 @@ export async function syncCompletedLessonToCloud(
   }
   if (followUps.length > 0) {
     await Promise.all(followUps);
+  }
+}
+
+export interface SaveRoadmapLeadInput {
+  name: string;
+  contact?: string;
+  goal: LearningGoalId;
+  source: RoadmapLeadSource;
+}
+
+/**
+ * Fires Google Analytics 4 event `save_roadmap_profile` safely if `window.gtag` is available.
+ */
+export function trackSaveRoadmapProfileEvent(
+  goal: LearningGoalId,
+  goalLabel?: string
+): void {
+  if (typeof window === "undefined" || typeof window.gtag !== "function") {
+    return;
+  }
+  try {
+    window.gtag("event", "save_roadmap_profile", {
+      goal,
+      ...(goalLabel ? { goal_label: goalLabel } : {}),
+    });
+  } catch {
+    // Never block UX on analytics errors
+  }
+}
+
+/**
+ * Creates a write-only document in Firestore collection `roadmap_leads` containing
+ * sanitized learner info, selected learning goal, and `createdAt: serverTimestamp()`.
+ */
+export async function saveRoadmapLeadToFirestore(
+  input: SaveRoadmapLeadInput
+): Promise<{
+  id: string;
+  name: string;
+  contact: string;
+  email: string;
+  phone: string;
+  goal: LearningGoalId;
+  goalLabel: string;
+}> {
+  const safeName = sanitizeRoadmapName(input.name);
+  if (!safeName) {
+    throw new Error("Tên học viên không hợp lệ.");
+  }
+
+  const goalDef =
+    LEARNING_GOALS.find((g) => g.id === input.goal) ?? LEARNING_GOALS[1];
+  const parsedContact = parseContactEmailPhone(input.contact ?? "");
+  if (!parsedContact.isValid) {
+    throw new Error("Email hoặc số điện thoại chưa đúng định dạng.");
+  }
+
+  const leadPayload = {
+    name: safeName,
+    contact: parsedContact.contact,
+    email: parsedContact.email,
+    phone: parsedContact.phone,
+    goal: goalDef.id,
+    goalLabel: goalDef.label.slice(0, 60),
+    source: input.source,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    const docRef = await addDoc(collection(db, "roadmap_leads"), leadPayload);
+    return {
+      id: docRef.id,
+      name: leadPayload.name,
+      contact: leadPayload.contact,
+      email: leadPayload.email,
+      phone: leadPayload.phone,
+      goal: goalDef.id,
+      goalLabel: leadPayload.goalLabel,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, "roadmap_leads");
   }
 }

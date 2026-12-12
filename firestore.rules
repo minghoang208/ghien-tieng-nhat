@@ -46,6 +46,10 @@ service cloud.firestore {
       return lvl is string && lvl in ['Nhập môn', 'N5', 'N4', 'N3', 'N2', 'N1', 'Kaiwa'];
     }
 
+    function isValidLearningGoal(goal) {
+      return goal is string && goal in ['basic_kaiwa', 'jlpt_n5', 'jlpt_n4', 'jlpt_n3', 'jlpt_n2', 'jlpt_n1'];
+    }
+
     function isValidBadgeArray(arr) {
       return arr is list
         && arr.size() <= 15
@@ -163,6 +167,28 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
+    }
+
+    function isValidRoadmapLead(data) {
+      return data.keys().hasAll([
+          'name', 'contact', 'email', 'phone',
+          'goal', 'goalLabel', 'source', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'contact', 'email', 'phone',
+          'goal', 'goalLabel', 'source', 'createdAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.contact is string && data.contact.size() <= 120
+        && data.email is string && data.email.size() <= 120
+          && (data.email.size() == 0 || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'))
+        && data.phone is string && data.phone.size() <= 30
+          && (data.phone.size() == 0 || data.phone.matches('^[0-9+\\-().\\s]{7,25}$'))
+        && isValidLearningGoal(data.goal)
+        && data.goalLabel is string && data.goalLabel.size() >= 1 && data.goalLabel.size() <= 60
+        && data.source is string && data.source in ['roadmap_modal', 'pin_profile_modal']
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
     }
 
     // =========================================================================
@@ -347,6 +373,18 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/learners/$(learnerKey));
         allow delete: if isValidHashKey(learnerKey) && isValidId(questionId);
       }
+    }
+
+    // =========================================================================
+    // 3. Write-Only Roadmap Leads (/roadmap_leads/{leadId})
+    //    Allows validated document creation only; get/list/update/delete denied
+    //    so outsiders can never read or scrape learner info.
+    // =========================================================================
+    match /roadmap_leads/{leadId} {
+      allow get, list: if false;
+      allow create: if isValidId(leadId)
+        && isValidRoadmapLead(incoming());
+      allow update, delete: if false;
     }
   }
 }

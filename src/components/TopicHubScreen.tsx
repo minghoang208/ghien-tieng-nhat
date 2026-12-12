@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   NotebookPen,
   RotateCcw,
+  BookmarkCheck,
 } from "lucide-react";
 import {
   AuthSession,
@@ -23,6 +24,7 @@ import {
   MistakesMap,
   ProgressMap,
   QuizTopicMeta,
+  RoadmapProfile,
   TopicStatus,
 } from "../types";
 import {
@@ -65,8 +67,10 @@ interface TopicHubScreenProps {
   onToggleFurigana: () => void;
   profile: LearnerProfile;
   session: AuthSession | null;
+  roadmapProfile: RoadmapProfile | null;
   onOpenLogin: () => void;
   onOpenBadges: () => void;
+  onOpenRoadmapModal: () => void;
 }
 
 function renderStatusCue(status: TopicStatus) {
@@ -116,8 +120,10 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
   onToggleFurigana,
   profile,
   session,
+  roadmapProfile,
   onOpenLogin,
   onOpenBadges,
+  onOpenRoadmapModal,
 }) => {
   const levelTopics = getTopicsMetaByLevel(selectedLevel);
   const levelStages = getStagesByLevel(selectedLevel, progressMap);
@@ -346,17 +352,35 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
           <div className="lg:col-span-7 bg-white rounded-[24px] border border-slate-200/85 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-4">
             {/* Goal Selector Header */}
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-700">
                   <Target className="w-4 h-4 shrink-0" />
                   <span>Mục tiêu của bạn</span>
                 </div>
-                <span className="text-xs font-bold text-slate-500 tabular-nums whitespace-nowrap">
-                  {goalProgress.percentComplete}% hoàn thành ·{" "}
-                  {goalProgress.remainingStages === 0
-                    ? "Đã hoàn thành mục tiêu!"
-                    : `Còn ${goalProgress.remainingStages} chặng`}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-500 tabular-nums whitespace-nowrap">
+                    {goalProgress.percentComplete}% hoàn thành ·{" "}
+                    {goalProgress.remainingStages === 0
+                      ? "Đã hoàn thành mục tiêu!"
+                      : `Còn ${goalProgress.remainingStages} chặng`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenRoadmapModal}
+                    className={`min-h-[28px] px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      roadmapProfile
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                        : "bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100"
+                    }`}
+                  >
+                    <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="max-w-[115px] truncate">
+                      {roadmapProfile
+                        ? `Lộ trình: ${roadmapProfile.name}`
+                        : "Lưu lộ trình"}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Scrollable Goal Selector Buttons */}

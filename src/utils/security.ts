@@ -91,6 +91,73 @@ export function sanitizeCaptchaInput(raw: unknown, maxLength = 4): string {
     .slice(0, maxLength);
 }
 
+export const ROADMAP_NAME_MAX_LENGTH = 60;
+export const ROADMAP_CONTACT_MAX_LENGTH = 120;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^[0-9+\-().\s]{7,25}$/;
+
+/**
+ * Sanitizes a learner name for roadmap profile storage (1..60 chars).
+ * Removes control characters, HTML tags, and angle/quote injection characters.
+ */
+export function sanitizeRoadmapName(raw: unknown): string {
+  return sanitizeNickname(raw, ROADMAP_NAME_MAX_LENGTH);
+}
+
+/**
+ * Sanitizes optional contact input (email or phone number, max 120 chars).
+ */
+export function sanitizeRoadmapContact(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(CONTROL_AND_BIDI_RE, "")
+    .replace(HTML_TAG_RE, "")
+    .replace(UNSAFE_HTML_CHARS_RE, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, ROADMAP_CONTACT_MAX_LENGTH);
+}
+
+/**
+ * Validates and splits optional contact input into structured email / phone fields
+ * matching the exact regex and maxLength constraints in firebase-blueprint.json & firestore.rules.
+ */
+export function parseContactEmailPhone(rawContact: unknown): {
+  contact: string;
+  email: string;
+  phone: string;
+  isValid: boolean;
+} {
+  const contact = sanitizeRoadmapContact(rawContact);
+  if (!contact) {
+    return { contact: "", email: "", phone: "", isValid: true };
+  }
+  if (EMAIL_RE.test(contact) && contact.length <= 120) {
+    return {
+      contact: contact.toLowerCase(),
+      email: contact.toLowerCase(),
+      phone: "",
+      isValid: true,
+    };
+  }
+  const digitsCount = contact.replace(/\D/g, "").length;
+  if (
+    PHONE_RE.test(contact) &&
+    contact.length <= 30 &&
+    digitsCount >= 7 &&
+    digitsCount <= 15
+  ) {
+    return {
+      contact,
+      email: "",
+      phone: contact,
+      isValid: true,
+    };
+  }
+  return { contact, email: "", phone: "", isValid: false };
+}
+
 /**
  * Strips control characters and unsafe angle brackets from short plain-text strings
  * (e.g. speech/TTS query parameters).

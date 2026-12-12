@@ -9,8 +9,10 @@ import {
   MistakesMap,
   ProgressMap,
   QuizTopic,
+  RoadmapProfile,
 } from "./types";
 import {
+  LEARNING_GOALS,
   MISTAKE_REVIEW_TOPIC_ID,
   loadMistakeReviewTopic,
   loadTopicById,
@@ -22,20 +24,25 @@ import {
   loadLearnerProfile,
   loadMistakesMap,
   loadProgressMap,
+  loadRoadmapProfile,
   loadSavedSession,
   loadUserPrefs,
   saveAuthSession,
   saveLearnerProfile,
   saveMistakesMap,
   saveProgressMapBulk,
+  saveRoadmapProfile,
   saveTopicScore,
   saveUserPrefs,
 } from "./utils/storage";
 import {
   refreshLearnerSession,
+  saveRoadmapLeadToFirestore,
   signInWithNicknamePin,
   syncCompletedLessonToCloud,
+  trackSaveRoadmapProfileEvent,
 } from "./utils/cloudSync";
+import { parseContactEmailPhone, sanitizeRoadmapName } from "./utils/security";
 import { audioEngine, SpeechNotice } from "./utils/audioEngine";
 import { VolumeX, X } from "lucide-react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -44,6 +51,7 @@ import { QuizScreen } from "./components/QuizScreen";
 import { SummaryScreen } from "./components/SummaryScreen";
 import { LoginModal } from "./components/LoginModal";
 import { BadgeShowcaseModal } from "./components/BadgeShowcaseModal";
+import { RoadmapProfileModal } from "./components/RoadmapProfileModal";
 
 type ScreenState = "hub" | "quiz" | "summary";
 
@@ -79,6 +87,9 @@ function GhienTiengNhatApp() {
   const [session, setSession] = useState<AuthSession | null>(() =>
     loadSavedSession()
   );
+  const [roadmapProfile, setRoadmapProfile] = useState<RoadmapProfile | null>(
+    () => loadRoadmapProfile()
+  );
 
   const [activeTopic, setActiveTopic] = useState<QuizTopic | null>(null);
   const [loadingTopicId, setLoadingTopicId] = useState<string | null>(null);
@@ -90,6 +101,7 @@ function GhienTiengNhatApp() {
 
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState<boolean>(false);
+  const [roadmapModalOpen, setRoadmapModalOpen] = useState<boolean>(false);
   const [speechNotice, setSpeechNotice] = useState<SpeechNotice | null>(null);
 
   useEffect(() => {
@@ -335,7 +347,76 @@ function GhienTiengNhatApp() {
       setSelectedLevel(res.profile.lastLevel);
       saveUserPrefs({ selectedLevel: res.profile.lastLevel });
     }
+
+    // Record roadmap lead & GA4 event in background without blocking PIN login
+    const currentGoalDef = LEARNING_GOALS.find((g) => g.id === learningGoal);
+    void saveRoadmapLeadToFirestore({
+      name: res.profile.displayAlias,
+      contact: roadmapProfile?.contact ?? "",
+      goal: learningGoal,
+      source: "pin_profile_modal",
+    })
+      .then(() => {
+        trackSaveRoadmapProfileEvent(learningGoal, currentGoalDef?.label);
+      })
+      .catch(() => {
+        // Non-blocking: PIN profile sync already succeeded
+      });
+
     return { isReturningUser: res.isReturningUser };
+  };
+
+  const handleSaveRoadmapProfile = async (input: {
+    name: string;
+    contact: string;
+    goal: LearningGoalId;
+  }): Promise<{ cloudSaved: boolean }> => {
+    const safeName = sanitizeRoadmapName(input.name);
+    const parsedContact = parseContactEmailPhone(input.contact);
+    const goalDef =
+      LEARNING_GOALS.find((g) => g.id === input.goal) ?? LEARNING_GOALS[1];
+
+    const localRoadmap: RoadmapProfile = {
+      name: safeName,
+      contact: parsedContact.isValid ? parsedContact.contact : "",
+      email: parsedContact.isValid ? parsedContact.email : "",
+      phone: parsedContact.isValid ? parsedContact.phone : "",
+      goal: goalDef.id,
+      goalLabel: goalDef.label,
+      savedAt: new Date().toISOString(),
+    };
+
+    // 1. Always persist locally to localStorage & update active learning goal
+    saveRoadmapProfile(localRoadmap);
+    setRoadmapProfile(localRoadmap);
+    setLearningGoal(goalDef.id);
+    saveUserPrefs({ learningGoal: goalDef.id });
+
+    // Reflect learner name on guest profile for consistent greetings & share cards
+    if (!session && safeName) {
+      const updatedLocalProfile: LearnerProfile = {
+        ...profile,
+        displayAlias: safeName.slice(0, 36),
+      };
+      setProfile(updatedLocalProfile);
+      saveLearnerProfile(updatedLocalProfile);
+    }
+
+    // 2. Persist centrally to Firebase Firestore collection `roadmap_leads`
+    try {
+      await saveRoadmapLeadToFirestore({
+        name: safeName,
+        contact: localRoadmap.contact,
+        goal: goalDef.id,
+        source: "roadmap_modal",
+      });
+      // 3. Fire GA4 conversion event `save_roadmap_profile`
+      trackSaveRoadmapProfileEvent(goalDef.id, goalDef.label);
+      return { cloudSaved: true };
+    } catch {
+      // Still track local save fallback gracefully if offline
+      return { cloudSaved: false };
+    }
   };
 
   const handleSignOut = () => {
@@ -406,8 +487,10 @@ function GhienTiengNhatApp() {
           onToggleFurigana={handleToggleFurigana}
           profile={profile}
           session={session}
+          roadmapProfile={roadmapProfile}
           onOpenLogin={() => setLoginModalOpen(true)}
           onOpenBadges={() => setBadgeModalOpen(true)}
+          onOpenRoadmapModal={() => setRoadmapModalOpen(true)}
         />
       )}
 
@@ -424,6 +507,18 @@ function GhienTiengNhatApp() {
         isOpen={badgeModalOpen}
         onClose={() => setBadgeModalOpen(false)}
         profile={profile}
+      />
+
+      <RoadmapProfileModal
+        isOpen={roadmapModalOpen}
+        onClose={() => setRoadmapModalOpen(false)}
+        currentGoal={learningGoal}
+        savedProfile={roadmapProfile}
+        defaultName={
+          session?.displayAlias ||
+          (profile.displayAlias !== "Học viên" ? profile.displayAlias : "")
+        }
+        onSaveRoadmapProfile={handleSaveRoadmapProfile}
       />
 
       {speechNotice && (
