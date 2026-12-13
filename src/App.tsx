@@ -36,6 +36,7 @@ import {
   saveUserPrefs,
 } from "./utils/storage";
 import {
+  PinAuthMode,
   refreshLearnerSession,
   saveRoadmapLeadToFirestore,
   signInWithNicknamePin,
@@ -324,6 +325,7 @@ function GhienTiengNhatApp() {
   const handlePinLogin = async (
     nickname: string,
     pin4: string,
+    mode: PinAuthMode,
     isSwitchingAccount: boolean
   ) => {
     const shouldMergeLocal = !session && !isSwitchingAccount;
@@ -333,7 +335,8 @@ function GhienTiengNhatApp() {
       profile,
       progressMap,
       mistakesMap,
-      shouldMergeLocal
+      shouldMergeLocal,
+      mode
     );
     setSession(res.session);
     setProfile(res.profile);

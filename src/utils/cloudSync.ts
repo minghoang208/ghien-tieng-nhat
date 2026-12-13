@@ -39,8 +39,23 @@ import {
   parseContactEmailPhone,
   sanitizeNickname,
   sanitizePin4,
+  sanitizePinNickname,
   sanitizeRoadmapName,
 } from "./security";
+
+export type PinAuthMode = "register" | "login";
+
+export type PinAuthErrorCode = "ACCOUNT_EXISTS" | "ACCOUNT_NOT_FOUND";
+
+export class PinAuthError extends Error {
+  readonly code: PinAuthErrorCode;
+
+  constructor(code: PinAuthErrorCode, message: string) {
+    super(message);
+    this.name = "PinAuthError";
+    this.code = code;
+  }
+}
 
 declare global {
   interface Window {
@@ -141,9 +156,12 @@ export async function hashNicknamePinToKey(
   rawNickname: string,
   pin4: string
 ): Promise<string> {
-  const normalizedName = sanitizeNickname(
+  const normalizedPinName = sanitizePinNickname(
     rawNickname,
     DISPLAY_ALIAS_MAX_LENGTH
+  );
+  const normalizedName = (
+    normalizedPinName || sanitizeNickname(rawNickname, DISPLAY_ALIAS_MAX_LENGTH)
   ).toLowerCase();
   const normalizedPin = sanitizePin4(pin4);
   const payload = `ghien-tieng-nhat-pin-v1:${normalizedName}:${normalizedPin}`;
@@ -600,7 +618,8 @@ async function syncProfileByLearnerKey(
   localProfile: LearnerProfile,
   localProgress: ProgressMap,
   localMistakes: MistakesMap,
-  mergeLocalGuest: boolean
+  mergeLocalGuest: boolean,
+  authMode?: PinAuthMode
 ): Promise<{
   session: AuthSession;
   profile: LearnerProfile;
@@ -645,6 +664,22 @@ async function syncProfileByLearnerKey(
   }
 
   const isReturningUser = existingCloudProfile !== null;
+
+  // Guard 1: Prevent overwriting an existing profile when creating a new account
+  if (authMode === "register" && isReturningUser) {
+    throw new PinAuthError(
+      "ACCOUNT_EXISTS",
+      "Tài khoản với Biệt danh và Mã PIN này đã tồn tại. Nếu là bạn đang đổi thiết bị, hãy chọn tab Đăng nhập; nếu không, vui lòng đổi Biệt danh hoặc Mã PIN khác."
+    );
+  }
+
+  // Guard 2: Prevent creating a blank record when logging into an existing account
+  if (authMode === "login" && !isReturningUser) {
+    throw new PinAuthError(
+      "ACCOUNT_NOT_FOUND",
+      "Không tìm thấy hồ sơ khớp Biệt danh và Mã PIN này. Vui lòng kiểm tra lại."
+    );
+  }
   const [cloudProgress, cloudMistakes] = isReturningUser
     ? await Promise.all([
         fetchTopicProgressMap(learnerKey),
@@ -767,7 +802,7 @@ async function syncProfileByLearnerKey(
 }
 
 /**
- * Sign in / restore progress using Nickname + 4-digit PIN.
+ * Register a new profile OR log in to an existing profile using normalized Nickname + 4-digit PIN.
  */
 export async function signInWithNicknamePin(
   rawNickname: string,
@@ -775,16 +810,19 @@ export async function signInWithNicknamePin(
   localProfile: LearnerProfile,
   localProgress: ProgressMap,
   localMistakes: MistakesMap,
-  mergeLocalGuest = true
+  mergeLocalGuest = true,
+  mode: PinAuthMode = "login"
 ) {
-  const learnerKey = await hashNicknamePinToKey(rawNickname, pin4);
+  const normalizedNickname = sanitizePinNickname(rawNickname);
+  const learnerKey = await hashNicknamePinToKey(normalizedNickname, pin4);
   return syncProfileByLearnerKey(
     learnerKey,
-    rawNickname,
+    normalizedNickname,
     localProfile,
     localProgress,
     localMistakes,
-    mergeLocalGuest
+    mergeLocalGuest,
+    mode
   );
 }
 

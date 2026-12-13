@@ -57,6 +57,27 @@ export function sanitizeNickname(
 }
 
 /**
+ * Normalizes a sync account nickname to UPPERCASE, space-free, accent-free ASCII [A-Z0-9].
+ * Prevents cross-device mismatch (e.g. "Shin Chan" / "shinchan" -> "SHINCHAN").
+ */
+export function sanitizePinNickname(
+  raw: unknown,
+  maxLength: number = NICKNAME_MAX_LENGTH
+): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(CONTROL_AND_BIDI_RE, "")
+    .normalize("NFKC")
+    .replace(/[đĐ]/g, "D")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, maxLength);
+}
+
+/**
  * Returns a safe display alias (1..36 chars) with a friendly fallback.
  */
 export function formatSafeDisplayAlias(
