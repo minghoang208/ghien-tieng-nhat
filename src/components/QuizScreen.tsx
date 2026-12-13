@@ -127,11 +127,16 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     (
       text: string,
       slot: "A" | "B" | "answer" | "prompt" | "expA" | "expB",
-      silentIfUnavailable = false
+      silentIfUnavailable = false,
+      delayMs = 0
     ) => {
       if (!text) return;
       audioEngine.unlock();
-      audioEngine.speakJapanese(text, { silentIfUnavailable, slotId: slot });
+      audioEngine.speakJapanese(text, {
+        silentIfUnavailable,
+        slotId: slot,
+        delayMs,
+      });
     },
     []
   );
@@ -140,9 +145,15 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     (
       option: QuizOption,
       slot: "A" | "B" | "answer" | "expA" | "expB",
-      silentIfUnavailable = false
+      silentIfUnavailable = false,
+      delayMs = 0
     ) => {
-      triggerSpeakText(getSpeechString(option), slot, silentIfUnavailable);
+      triggerSpeakText(
+        getSpeechString(option),
+        slot,
+        silentIfUnavailable,
+        delayMs
+      );
     },
     [triggerSpeakText]
   );
@@ -210,12 +221,12 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           audioEngine.playIncorrectSound();
         }
 
-        // Speak synchronously inside the tap gesture so Safari/iOS/iPadOS & Chrome never block TTS
+        // Speak after brief post-chime delay so iOS AVAudioSession does not clash with SFX chime
         const correctOpt =
           currentQuestion.correctOption === "A"
             ? currentQuestion.optionA
             : currentQuestion.optionB;
-        triggerSpeak(correctOpt, "answer", true);
+        triggerSpeak(correctOpt, "answer", true, 220);
       }
 
       if (isCorrect) {
@@ -346,7 +357,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
       >
         {/* Top Romaji Strip + Standalone Speaker Button */}
         <div
-          className={`flex items-center justify-between gap-1 px-2.5 sm:px-3.5 py-2 border-b-[1.5px] ${dividerClass} bg-white/60`}
+          className={`flex items-center justify-between gap-1.5 px-2.5 sm:px-3.5 py-2 border-b-[1.5px] ${dividerClass} bg-white/60`}
         >
           <span
             className={`text-xs sm:text-sm font-extrabold shrink-0 ${slotLetterClass}`}
@@ -355,7 +366,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           </span>
 
           <span
-            className={`text-[11px] sm:text-xs font-bold truncate text-center flex-1 px-1 ${
+            className={`min-w-0 flex-1 px-1 text-center text-[11px] sm:text-xs font-bold leading-snug whitespace-normal break-words ${
               showRomajiStrip ? "text-slate-700" : "text-slate-600 italic"
             }`}
           >
@@ -573,7 +584,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
               {currentQuestion.questionVi}
             </h2>
             <div className="mt-1.5 flex items-center justify-center gap-2 max-w-full">
-              <p className="text-xs sm:text-sm font-bold text-slate-600 font-jp">
+              <p className="text-xs sm:text-sm font-bold text-slate-600 font-jp whitespace-normal break-words">
                 {currentQuestion.promptJp}
               </p>
               {promptSpeechText && (
@@ -670,7 +681,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                   {/* Meanings of both Option A and Option B with inline speaker buttons */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                     <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-700 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 whitespace-normal break-words">
                         <strong className="text-rose-600">A</strong>{" "}
                         <span className="font-jp font-bold text-slate-900">
                           {renderRubyText(
@@ -700,7 +711,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                     </div>
 
                     <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-700 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 whitespace-normal break-words">
                         <strong className="text-sky-600">B</strong>{" "}
                         <span className="font-jp font-bold text-slate-900">
                           {renderRubyText(
@@ -731,7 +742,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                   </div>
 
                   {/* Beginner-friendly usage & Kanji note */}
-                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed jp-wrap">
+                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed whitespace-normal break-words jp-wrap">
                     {currentQuestion.explanation}
                   </p>
                 </div>

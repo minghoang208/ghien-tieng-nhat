@@ -1054,7 +1054,7 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
                           <span className="font-jp text-base font-black text-slate-900">
                             {renderRubyOption(correctOpt, showFurigana)}
                           </span>
-                          <span className="text-xs font-medium text-slate-500">
+                          <span className="text-xs font-medium text-slate-600 whitespace-normal break-words">
                             · {correctOpt.romaji}
                           </span>
                         </div>

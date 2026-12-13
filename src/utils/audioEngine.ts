@@ -25,6 +25,7 @@ export interface SpeakJapaneseOptions {
   rate?: number;
   silentIfUnavailable?: boolean;
   slotId?: string;
+  delayMs?: number;
 }
 
 type SpeechNoticeListener = (notice: SpeechNotice) => void;
@@ -180,6 +181,17 @@ export function selectBestJapaneseVoice(
   return pool[0];
 }
 
+function isIosWebKitDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  // iPadOS 13+ reports Macintosh in UA with multi-touch support
+  if (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 1) {
+    return true;
+  }
+  return false;
+}
+
 class JapaneseAudioEngine {
   private sfxAudio: HTMLAudioElement | null = null;
   private speechAudio: HTMLAudioElement | null = null;
@@ -196,9 +208,13 @@ class JapaneseAudioEngine {
 
   private cachedJaVoice: SpeechSynthesisVoice | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private speakDelayTimer: number | null = null;
+  private startWatchdogTimer: number | null = null;
+  private endSafetyTimer: number | null = null;
   private speakSeq = 0;
   private noticeSeq = 0;
   private initialized = false;
+  private webSpeechUnlocked = false;
   private playbackState: SpeechPlaybackState = { slotId: null, status: "idle" };
   private noticeListeners = new Set<SpeechNoticeListener>();
   private playbackListeners = new Set<PlaybackStateListener>();
@@ -207,6 +223,7 @@ class JapaneseAudioEngine {
     if (typeof window !== "undefined") {
       this.initAudioElements();
       this.initWebSpeechVoices();
+      this.initVisibilityGuard();
     }
   }
 
@@ -387,6 +404,46 @@ class JapaneseAudioEngine {
     });
   }
 
+  private initVisibilityGuard(): void {
+    if (typeof document === "undefined") return;
+    try {
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          this.stopSpeech();
+        }
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  private clearSpeechTimers(): void {
+    if (this.speakDelayTimer !== null) {
+      window.clearTimeout(this.speakDelayTimer);
+      this.speakDelayTimer = null;
+    }
+    if (this.startWatchdogTimer !== null) {
+      window.clearTimeout(this.startWatchdogTimer);
+      this.startWatchdogTimer = null;
+    }
+    if (this.endSafetyTimer !== null) {
+      window.clearTimeout(this.endSafetyTimer);
+      this.endSafetyTimer = null;
+    }
+  }
+
+  private detachActiveUtterance(): void {
+    if (!this.activeUtterance) return;
+    try {
+      this.activeUtterance.onstart = null;
+      this.activeUtterance.onend = null;
+      this.activeUtterance.onerror = null;
+    } catch {
+      // Ignore
+    }
+    this.activeUtterance = null;
+  }
+
   /**
    * Keeps audio elements & voice list ready on user interaction (especially helpful on iOS Safari).
    */
@@ -395,10 +452,25 @@ class JapaneseAudioEngine {
     this.initAudioElements();
     if (this.hasSpeechSynthesisSupport()) {
       try {
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
+        const synth = window.speechSynthesis;
+        if (synth.paused) {
+          synth.resume();
         }
         this.refreshVoices();
+        // Prime iOS Safari AVSpeechSynthesizer once on first user tap so short post-cancel
+        // and post-SFX delays stay reliably unlocked across all consecutive questions.
+        if (
+          isIosWebKitDevice() &&
+          !this.webSpeechUnlocked &&
+          !synth.speaking &&
+          !synth.pending
+        ) {
+          this.webSpeechUnlocked = true;
+          const primer = new SpeechSynthesisUtterance("");
+          primer.lang = "ja-JP";
+          primer.volume = 0;
+          synth.speak(primer);
+        }
       } catch {
         // Ignore
       }
@@ -407,6 +479,9 @@ class JapaneseAudioEngine {
 
   public stopSpeech(): void {
     this.speakSeq++;
+    this.clearSpeechTimers();
+    this.detachActiveUtterance();
+
     if (this.speechAudio) {
       try {
         this.speechAudio.onplaying = null;
@@ -421,7 +496,6 @@ class JapaneseAudioEngine {
     if (this.hasSpeechSynthesisSupport()) {
       try {
         window.speechSynthesis.cancel();
-        this.activeUtterance = null;
       } catch {
         // Ignore
       }
@@ -509,15 +583,20 @@ class JapaneseAudioEngine {
 
       let started = false;
       let settled = false;
+      let playbackGuardTimer: number | null = null;
 
-      const clearStartHandlers = () => {
+      const clearAllLocalTimers = () => {
         window.clearTimeout(startTimeout);
+        if (playbackGuardTimer !== null) {
+          window.clearTimeout(playbackGuardTimer);
+          playbackGuardTimer = null;
+        }
       };
 
       const fail = () => {
         if (settled) return;
         settled = true;
-        clearStartHandlers();
+        clearAllLocalTimers();
         audio.onplaying = null;
         audio.onerror = null;
         audio.onended = null;
@@ -527,9 +606,20 @@ class JapaneseAudioEngine {
       const markStarted = () => {
         if (started) return;
         started = true;
-        clearStartHandlers();
+        window.clearTimeout(startTimeout);
         if (seq === this.speakSeq) {
           this.setPlaybackState(slotId, "playing");
+          // Safety guard so "Đang phát..." never stays stuck if iOS drops onended
+          playbackGuardTimer = window.setTimeout(() => {
+            if (seq === this.speakSeq) {
+              try {
+                audio.pause();
+              } catch {
+                // Ignore
+              }
+              this.clearPlaybackIfCurrent(seq);
+            }
+          }, 14000);
         }
         if (!settled) {
           settled = true;
@@ -547,9 +637,17 @@ class JapaneseAudioEngine {
           }
           fail();
         }
-      }, 4500);
+      }, 4200);
 
       try {
+        // Pause short SFX element on iOS so speechAudio never loses the active media channel
+        if (this.sfxAudio && !this.sfxAudio.paused && isIosWebKitDevice()) {
+          try {
+            this.sfxAudio.pause();
+          } catch {
+            // Ignore
+          }
+        }
         audio.pause();
         if (noReferrer) {
           audio.setAttribute("referrerpolicy", "no-referrer");
@@ -562,9 +660,11 @@ class JapaneseAudioEngine {
 
         audio.onplaying = () => markStarted();
         audio.onended = () => {
+          clearAllLocalTimers();
           this.clearPlaybackIfCurrent(seq);
         };
         audio.onerror = () => {
+          clearAllLocalTimers();
           if (!started) {
             fail();
           } else {
@@ -659,7 +759,9 @@ class JapaneseAudioEngine {
     rate: number,
     seq: number,
     slotId: string | null,
-    silentIfUnavailable: boolean
+    silentIfUnavailable: boolean,
+    delayMs = 0,
+    allowRetry = true
   ): boolean {
     if (!this.hasSpeechSynthesisSupport() || seq !== this.speakSeq) {
       return false;
@@ -667,70 +769,184 @@ class JapaneseAudioEngine {
 
     try {
       const synth = window.speechSynthesis;
-      // Always flush prior/stalled speech queue before speaking
+      const isIos = isIosWebKitDevice();
+
+      // Clear previous timers and detach old utterance handlers BEFORE cancelling
+      // so cancelled utterances never corrupt the new utterance's state.
+      this.clearSpeechTimers();
+      this.detachActiveUtterance();
+
+      const wasBusy = Boolean(synth.speaking || synth.pending);
+
+      // Always cancel prior/stalled speech queue before speaking a new sentence
       synth.cancel();
       if (synth.paused) {
         synth.resume();
       }
 
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.lang = jaVoice.lang || "ja-JP";
-      utterance.voice = jaVoice;
-      utterance.rate = Math.max(0.75, Math.min(1.25, rate));
-      utterance.pitch = 1.0;
-      utterance.volume = 1.0;
+      // On iOS Safari/WebKit, calling cancel() and speak() synchronously in the same tick
+      // frequently causes the async cancel IPC to swallow the new utterance (alternating silent questions).
+      // A short settle delay avoids the race while staying well within the user gesture activation window.
+      const cancelSettleMs = isIos ? (wasBusy ? 110 : 55) : wasBusy ? 35 : 0;
+      const effectiveDelayMs = Math.max(cancelSettleMs, delayMs);
 
-      // Mark active immediately (some mobile browsers don't always emit onstart)
-      this.setPlaybackState(slotId, "playing");
+      this.setPlaybackState(slotId, effectiveDelayMs > 0 ? "loading" : "playing");
 
-      // Safety timer in case browser drops onend event on long/interrupted utterances
-      const endSafetyTimer = window.setTimeout(() => {
-        if (this.activeUtterance === utterance) {
-          this.activeUtterance = null;
-          this.clearPlaybackIfCurrent(seq);
+      const recoverOrFallback = () => {
+        if (seq !== this.speakSeq) return;
+        this.clearSpeechTimers();
+        this.detachActiveUtterance();
+        try {
+          synth.cancel();
+        } catch {
+          // Ignore
         }
-      }, 8000);
 
-      utterance.onstart = () => {
-        if (seq === this.speakSeq) {
-          this.setPlaybackState(slotId, "playing");
-        }
-      };
-
-      utterance.onend = () => {
-        window.clearTimeout(endSafetyTimer);
-        if (this.activeUtterance === utterance) {
-          this.activeUtterance = null;
-        }
-        this.clearPlaybackIfCurrent(seq);
-      };
-
-      utterance.onerror = (event) => {
-        window.clearTimeout(endSafetyTimer);
-        if (this.activeUtterance === utterance) {
-          this.activeUtterance = null;
-        }
-        const errCode = (event?.error || "").toLowerCase();
-        // Ignore expected cancellations when learner taps another speaker button
-        if (errCode === "canceled" || errCode === "interrupted") {
-          return;
-        }
-        if (seq === this.speakSeq) {
-          // Seamlessly fall back to <audio> Japanese TTS if Web Speech errored
-          void this.playAudioTtsFallbackChain(
+        if (allowRetry) {
+          // One clean Web Speech retry with a fresh voice reference after flushing wedged iOS queue
+          const { jaVoice: freshJaVoice } = this.refreshVoices();
+          const voiceToUse = freshJaVoice ?? jaVoice;
+          const retried = this.speakWithWebSpeechVoice(
             cleanText,
+            voiceToUse,
             rate,
             seq,
             slotId,
-            silentIfUnavailable
+            silentIfUnavailable,
+            120,
+            false
           );
+          if (retried) return;
+        }
+
+        // Fall back seamlessly to <audio> Japanese TTS; always resets state cleanly if unavailable
+        void this.playAudioTtsFallbackChain(
+          cleanText,
+          rate,
+          seq,
+          slotId,
+          silentIfUnavailable
+        );
+      };
+
+      const performSpeak = () => {
+        this.speakDelayTimer = null;
+        if (seq !== this.speakSeq) return;
+
+        try {
+          if (synth.paused) {
+            synth.resume();
+          }
+
+          // Re-acquire live voice object in case iOS refreshed voices after resume
+          const { jaVoice: latestJaVoice } = this.refreshVoices();
+          const activeVoice = latestJaVoice ?? jaVoice;
+
+          const utterance = new SpeechSynthesisUtterance(cleanText);
+          const normalizedLang = (activeVoice.lang || "ja-JP")
+            .replace("_", "-")
+            .trim();
+          utterance.lang = normalizedLang.toLowerCase().startsWith("ja")
+            ? normalizedLang
+            : "ja-JP";
+          utterance.voice = activeVoice;
+          utterance.rate = Math.max(0.75, Math.min(1.25, rate));
+          utterance.pitch = 1.0;
+          utterance.volume = 1.0;
+
+          let hasStarted = false;
+          this.setPlaybackState(slotId, "playing");
+
+          // Start watchdog: if iOS silently drops/blocks an utterance (neither onstart nor synth.speaking),
+          // recover quickly instead of leaving "Đang phát..." frozen or silent.
+          this.startWatchdogTimer = window.setTimeout(() => {
+            this.startWatchdogTimer = null;
+            if (seq !== this.speakSeq || this.activeUtterance !== utterance) {
+              return;
+            }
+            if (hasStarted) return;
+            if (synth.speaking) {
+              hasStarted = true;
+              this.setPlaybackState(slotId, "playing");
+              return;
+            }
+            recoverOrFallback();
+          }, 1250);
+
+          // End safety timer: resets "Đang phát..." cleanly even if iOS Safari skips onend
+          const estimatedMs = Math.min(
+            12000,
+            Math.max(4000, cleanText.length * 360 + 2600)
+          );
+          this.endSafetyTimer = window.setTimeout(() => {
+            this.endSafetyTimer = null;
+            if (this.activeUtterance === utterance) {
+              this.detachActiveUtterance();
+              try {
+                if (synth.speaking || synth.pending) {
+                  synth.cancel();
+                }
+              } catch {
+                // Ignore
+              }
+              this.clearPlaybackIfCurrent(seq);
+            }
+          }, estimatedMs);
+
+          utterance.onstart = () => {
+            hasStarted = true;
+            if (this.startWatchdogTimer !== null) {
+              window.clearTimeout(this.startWatchdogTimer);
+              this.startWatchdogTimer = null;
+            }
+            if (seq === this.speakSeq) {
+              this.setPlaybackState(slotId, "playing");
+            }
+          };
+
+          utterance.onend = () => {
+            this.clearSpeechTimers();
+            if (this.activeUtterance === utterance) {
+              this.activeUtterance = null;
+            }
+            this.clearPlaybackIfCurrent(seq);
+          };
+
+          utterance.onerror = (event) => {
+            // If a newer speech request superseded this utterance, ignore quietly
+            if (seq !== this.speakSeq || this.activeUtterance !== utterance) {
+              return;
+            }
+            this.clearSpeechTimers();
+            this.activeUtterance = null;
+
+            const errCode = (event?.error || "").toLowerCase();
+            if (errCode === "not-allowed") {
+              // Browser blocked autoplay without gesture — reset UI immediately, no noisy loop
+              this.clearPlaybackIfCurrent(seq);
+              return;
+            }
+            // Even for "canceled"/"interrupted" on the CURRENT active seq (iOS audio session glitch),
+            // recover via single retry or <audio> fallback so playback never stalls silently.
+            recoverOrFallback();
+          };
+
+          this.activeUtterance = utterance;
+          synth.speak(utterance);
+        } catch {
+          recoverOrFallback();
         }
       };
 
-      this.activeUtterance = utterance;
-      synth.speak(utterance);
+      if (effectiveDelayMs > 0) {
+        this.speakDelayTimer = window.setTimeout(performSpeak, effectiveDelayMs);
+      } else {
+        performSpeak();
+      }
       return true;
     } catch {
+      this.clearSpeechTimers();
+      this.detachActiveUtterance();
       this.clearPlaybackIfCurrent(seq);
       return false;
     }
@@ -738,9 +954,9 @@ class JapaneseAudioEngine {
 
   /**
    * Speaks Japanese seamlessly with zero setup required from the learner:
-   * 1) Prefers native Web Speech API (`ja-JP`) if available on the device (handling `voiceschanged` & `cancel()`).
-   * 2) Automatically falls back to `<audio>` Japanese TTS if the device lacks a `ja-JP` voice or Web Speech fails.
-   * 3) Publishes real-time `loading`/`playing`/`idle` state to speaker buttons and shows a compact notice on failure.
+   * 1) Prefers native Web Speech API (`ja-JP`) if available on the device (handling `voiceschanged`, `cancel()`, and iOS settle guards).
+   * 2) Automatically retries or falls back to `<audio>` Japanese TTS if the device lacks a `ja-JP` voice or Web Speech stalls/errors.
+   * 3) Publishes real-time `loading`/`playing`/`idle` state to speaker buttons and always auto-resets if blocked or interrupted.
    */
   public speakJapanese(
     text: string,
@@ -760,9 +976,15 @@ class JapaneseAudioEngine {
         : Boolean(optionsOrRate.silentIfUnavailable);
     const slotId =
       typeof optionsOrRate === "number" ? null : optionsOrRate.slotId ?? null;
+    const delayMs =
+      typeof optionsOrRate === "number"
+        ? 0
+        : Math.max(0, optionsOrRate.delayMs ?? 0);
 
     this.initAudioElements();
     const seq = ++this.speakSeq;
+    this.clearSpeechTimers();
+    this.detachActiveUtterance();
 
     // Stop any prior HTMLAudio playback cleanly
     if (this.speechAudio) {
@@ -798,7 +1020,9 @@ class JapaneseAudioEngine {
         rate,
         seq,
         slotId,
-        silentIfUnavailable
+        silentIfUnavailable,
+        delayMs,
+        true
       );
       if (!started) {
         void this.playAudioTtsFallbackChain(
@@ -824,7 +1048,9 @@ class JapaneseAudioEngine {
             rate,
             seq,
             slotId,
-            silentIfUnavailable
+            silentIfUnavailable,
+            0,
+            true
           );
           if (started) return;
         }
