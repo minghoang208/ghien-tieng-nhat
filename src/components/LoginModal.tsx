@@ -500,14 +500,31 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     id="captcha-input"
                     type="text"
                     required
-                    maxLength={4}
+                    maxLength={8}
+                    inputMode="text"
+                    autoCapitalize="characters"
                     autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={captchaInput}
-                    onChange={(e) =>
-                      setCaptchaInput(sanitizeCaptchaInput(e.target.value))
-                    }
+                    onChange={(e) => {
+                      const next = sanitizeCaptchaInput(
+                        e.target.value,
+                        4,
+                        captchaInput
+                      );
+                      setCaptchaInput(next);
+                    }}
+                    onCompositionEnd={(e) => {
+                      const next = sanitizeCaptchaInput(
+                        e.currentTarget.value,
+                        4,
+                        captchaInput
+                      );
+                      setCaptchaInput(next);
+                    }}
                     placeholder="Nhập 4 ký tự"
-                    className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-base font-extrabold tracking-widest uppercase placeholder:text-slate-400 placeholder:tracking-normal placeholder:font-medium placeholder:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                    className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-base font-extrabold tracking-widest uppercase placeholder:text-slate-500 placeholder:tracking-normal placeholder:font-medium placeholder:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
                   />
                 </div>
               </div>

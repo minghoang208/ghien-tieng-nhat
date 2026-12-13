@@ -16,6 +16,14 @@
 
 .font-jp {
   font-family: var(--font-jp);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Clean line breaking for mixed Vietnamese + Japanese descriptions & cards */
+.jp-wrap {
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 /* Hide scrollbars cleanly for horizontal level selector */

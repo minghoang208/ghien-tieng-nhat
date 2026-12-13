@@ -32,7 +32,6 @@ import {
   LEVEL_DESCRIPTIONS,
   LEVEL_ORDER,
   MISTAKE_REVIEW_TOPIC_ID,
-  TOPIC_CATALOG,
   getGoalRoadmapProgress,
   getStagesByLevel,
   getTopicCardStatus,
@@ -98,7 +97,7 @@ function renderStatusCue(status: TopicStatus) {
       );
     case "upcoming":
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
           <Lock className="w-3 h-3 shrink-0" />
           <span>Sắp mở khóa</span>
         </span>
@@ -160,8 +159,6 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
     ? Math.min(100, Math.round((effectiveStreak / nextTargetDays) * 100))
     : 100;
 
-  const totalCatalogTopics = TOPIC_CATALOG.length;
-
   return (
     <div className="min-h-[100dvh] flex flex-col bg-washi-jp text-slate-900">
       {/* Clean Top Bar */}
@@ -182,43 +179,53 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
             <button
               type="button"
               onClick={onOpenBadges}
-              title="Xem chuỗi ngày, đóng băng chuỗi & huy hiệu"
+              title={`Chuỗi học liên tiếp: ${effectiveStreak} ngày · Đóng băng chuỗi: ${streakStatus.remainingFreezesAfterSave}/${MAX_STREAK_FREEZES} (bấm để xem huy hiệu & cách nhận Freeze)`}
+              aria-label={`Chuỗi ${effectiveStreak} ngày học liên tiếp, ${streakStatus.remainingFreezesAfterSave} đóng băng chuỗi. Bấm để xem chi tiết huy hiệu.`}
               className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums cursor-pointer transition-colors ${
                 streakStatus.isProtectedByFreeze
-                  ? "bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100"
+                  ? "bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100"
                   : completedToday
-                  ? "bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100"
+                  ? "bg-orange-50 border-orange-300 text-orange-800 hover:bg-orange-100"
                   : effectiveStreak > 0
-                  ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
-                  : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                  ? "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+                  : "bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100"
               }`}
             >
-              <Flame
-                className={`w-4 h-4 shrink-0 ${
-                  streakStatus.isProtectedByFreeze
-                    ? "text-sky-500"
-                    : completedToday
-                    ? "text-orange-500 fill-orange-500"
-                    : effectiveStreak > 0
-                    ? "text-amber-500"
-                    : "text-slate-400"
-                }`}
-              />
-              <span>{effectiveStreak} ngày</span>
               <span
-                className="h-3.5 w-px bg-current opacity-20"
+                className="inline-flex items-center gap-1"
+                title="Chuỗi ngày học liên tiếp"
+              >
+                <Flame
+                  className={`w-4 h-4 shrink-0 ${
+                    streakStatus.isProtectedByFreeze
+                      ? "text-sky-600"
+                      : completedToday
+                      ? "text-orange-500 fill-orange-500"
+                      : effectiveStreak > 0
+                      ? "text-amber-600"
+                      : "text-slate-500"
+                  }`}
+                />
+                <span>{effectiveStreak} ngày</span>
+              </span>
+              <span
+                className="h-3.5 w-px bg-current opacity-25"
                 aria-hidden="true"
               />
               <span
-                className={`inline-flex items-center gap-0.5 ${
+                title="Số lượt Đóng băng (Freeze) giúp giữ chuỗi khi nghỉ học (tối đa 3)"
+                className={`inline-flex items-center gap-1 ${
                   streakStatus.remainingFreezesAfterSave > 0 ||
                   streakStatus.isProtectedByFreeze
-                    ? "text-sky-600"
-                    : "text-slate-400"
+                    ? "text-sky-700"
+                    : "text-slate-600"
                 }`}
               >
                 <Snowflake className="w-3.5 h-3.5 shrink-0" />
                 <span>{streakStatus.remainingFreezesAfterSave}</span>
+                <span className="hidden md:inline text-[11px] font-bold">
+                  Freeze
+                </span>
               </span>
             </button>
 
@@ -226,16 +233,29 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
             <button
               type="button"
               onClick={onOpenLogin}
+              title={
+                session
+                  ? `Hồ sơ đang đồng bộ: ${session.displayAlias} (bấm để xem tiến độ hoặc đổi tài khoản)`
+                  : "Đặt biệt danh & mã PIN 4 số để đồng bộ chuỗi ngày và tiến độ giữa các thiết bị"
+              }
+              aria-label={
+                session
+                  ? `Hồ sơ học viên ${session.displayAlias}`
+                  : "Lưu tiến độ bằng biệt danh và mã PIN 4 số"
+              }
               className={`min-h-[38px] px-3 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 session
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100"
                   : "bg-slate-900 border-slate-900 text-white hover:bg-slate-800"
               }`}
             >
               {session ? (
                 <>
-                  <UserCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-                  <span className="max-w-[110px] sm:max-w-[150px] truncate">
+                  <UserCheck className="w-4 h-4 shrink-0 text-emerald-700" />
+                  <span className="hidden sm:inline text-[11px] font-semibold text-emerald-800">
+                    Hồ sơ:
+                  </span>
+                  <span className="max-w-[96px] sm:max-w-[130px] truncate">
                     {session.displayAlias}
                   </span>
                 </>
@@ -353,34 +373,27 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
             {/* Goal Selector Header */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-700">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-800">
                   <Target className="w-4 h-4 shrink-0" />
                   <span>Mục tiêu của bạn</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-500 tabular-nums whitespace-nowrap">
-                    {goalProgress.percentComplete}% hoàn thành ·{" "}
-                    {goalProgress.remainingStages === 0
-                      ? "Đã hoàn thành mục tiêu!"
-                      : `Còn ${goalProgress.remainingStages} chặng`}
+                <button
+                  type="button"
+                  onClick={onOpenRoadmapModal}
+                  title="Lưu thông tin và mục tiêu lộ trình học tập của bạn"
+                  className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    roadmapProfile
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                      : "bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100"
+                  }`}
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="max-w-[130px] truncate">
+                    {roadmapProfile
+                      ? `Lộ trình: ${roadmapProfile.name}`
+                      : "Lưu lộ trình"}
                   </span>
-                  <button
-                    type="button"
-                    onClick={onOpenRoadmapModal}
-                    className={`min-h-[28px] px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      roadmapProfile
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
-                        : "bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100"
-                    }`}
-                  >
-                    <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span className="max-w-[115px] truncate">
-                      {roadmapProfile
-                        ? `Lộ trình: ${roadmapProfile.name}`
-                        : "Lưu lộ trình"}
-                    </span>
-                  </button>
-                </div>
+                </button>
               </div>
 
               {/* Scrollable Goal Selector Buttons */}
@@ -410,44 +423,50 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 })}
               </div>
 
-              {/* Level Chain + Overall Goal Progress Track */}
+              {/* Level Chain + Single Consolidated Primary Goal Progress Indicator */}
               <div className="mt-3">
-                <div className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-500">
-                  {goalProgress.goal.levels.map((lvl, idx) => {
-                    const lvlTopics = getTopicsMetaByLevel(lvl);
-                    const lvlDone =
-                      lvlTopics.length > 0 &&
-                      lvlTopics.every((t) =>
-                        isTopicCompleted(t.topicId, progressMap)
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-600">
+                    {goalProgress.goal.levels.map((lvl, idx) => {
+                      const lvlTopics = getTopicsMetaByLevel(lvl);
+                      const lvlDone =
+                        lvlTopics.length > 0 &&
+                        lvlTopics.every((t) =>
+                          isTopicCompleted(t.topicId, progressMap)
+                        );
+                      const isCurrentRecLvl =
+                        goalProgress.recommendedTopic.level === lvl;
+                      return (
+                        <React.Fragment key={lvl}>
+                          {idx > 0 && (
+                            <span className="text-slate-400" aria-hidden="true">
+                              →
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectLevel(lvl)}
+                            className={`cursor-pointer hover:underline ${
+                              lvlDone
+                                ? "text-emerald-700"
+                                : isCurrentRecLvl
+                                ? "text-sky-800 font-extrabold"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {lvl}
+                            {lvlDone ? " ✓" : ""}
+                          </button>
+                        </React.Fragment>
                       );
-                    const isCurrentRecLvl =
-                      goalProgress.recommendedTopic.level === lvl;
-                    return (
-                      <React.Fragment key={lvl}>
-                        {idx > 0 && (
-                          <span className="text-slate-300" aria-hidden="true">
-                            →
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onSelectLevel(lvl)}
-                          className={`cursor-pointer hover:underline ${
-                            lvlDone
-                              ? "text-emerald-700"
-                              : isCurrentRecLvl
-                              ? "text-sky-700 font-extrabold"
-                              : "text-slate-500"
-                          }`}
-                        >
-                          {lvl}
-                          {lvlDone ? " ✓" : ""}
-                        </button>
-                      </React.Fragment>
-                    );
-                  })}
-                  <span className="ml-auto text-slate-400 tabular-nums">
-                    {goalProgress.completedTopics}/{goalProgress.totalTopics} bài (≥70%)
+                    })}
+                  </div>
+
+                  <span className="text-xs font-extrabold text-slate-800 tabular-nums whitespace-nowrap">
+                    {goalProgress.percentComplete}% hoàn thành{" "}
+                    <span className="font-semibold text-slate-600">
+                      ({goalProgress.completedTopics}/{goalProgress.totalTopics} bài)
+                    </span>
                   </span>
                 </div>
 
@@ -468,19 +487,18 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                   className="w-12 h-12 sm:w-14 sm:h-14 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-orange-600">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-orange-700">
                     <Flame className="w-3.5 h-3.5 fill-orange-500 text-orange-500 shrink-0" />
                     <span className="truncate">
                       Đề xuất tiếp theo · {goalProgress.recommendedTopic.level} · Chặng{" "}
                       {goalProgress.recommendedTopic.stageNumber}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                  <div className="mt-0.5 text-sm sm:text-base font-extrabold text-slate-900 truncate jp-wrap">
                     {goalProgress.recommendedTopic.topicTitle}
                   </div>
-                  <div className="text-[11px] sm:text-xs text-slate-500 truncate">
-                    {goalProgress.recommendedTopic.stageTitle} · Bài{" "}
-                    {goalProgress.recommendedStepNumber}/{goalProgress.totalTopics}
+                  <div className="text-xs text-slate-600 truncate jp-wrap">
+                    {goalProgress.recommendedTopic.stageTitle}
                   </div>
                 </div>
               </div>
@@ -562,14 +580,14 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 <p
                   className={`mt-0.5 text-xs leading-snug ${
                     streakStatus.isProtectedByFreeze
-                      ? "text-sky-800 font-semibold"
-                      : "text-slate-600"
+                      ? "text-sky-900 font-semibold"
+                      : "text-slate-700"
                   }`}
                 >
                   {streakStatus.isProtectedByFreeze
                     ? `Đang đóng băng bảo vệ (nghỉ ${streakStatus.missedDays} ngày) — Học 1 bài hôm nay để nối chuỗi!`
                     : completedToday
-                    ? "Hôm nay đã giữ chuỗi thành công! Làm đủ 10 bài/ngày để nhận thêm Freeze."
+                    ? "Hôm nay đã giữ chuỗi thành công! Tiếp tục duy trì nhịp học nhé."
                     : "Hoàn thành 1 bài hôm nay để thắp lửa giữ chuỗi."}
                 </p>
               </div>
@@ -755,9 +773,8 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
                   Lộ trình {selectedLevel}
                 </h2>
-                <span className="text-xs sm:text-sm text-slate-500 font-medium tabular-nums whitespace-nowrap">
-                  {levelStages.length} chặng · {levelTopics.length} chủ đề ·{" "}
-                  {totalCatalogTopics * 10} câu toàn kho
+                <span className="text-xs sm:text-sm text-slate-600 font-semibold tabular-nums whitespace-nowrap">
+                  {levelTopics.length} chủ đề · {levelStages.length} chặng
                 </span>
               </div>
 
@@ -774,8 +791,8 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 }
                 className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   showFurigana
-                    ? "bg-sky-50 border-sky-200 text-sky-900 hover:bg-sky-100/80"
-                    : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                    ? "bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100/80"
+                    : "bg-white border-slate-300 text-slate-800 hover:bg-slate-50"
                 }`}
               >
                 <span className="font-jp font-extrabold text-sm leading-none">
@@ -796,7 +813,7 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 </span>
               </button>
             </div>
-            <p className="mt-1 text-sm text-slate-600 leading-relaxed max-w-2xl">
+            <p className="mt-1 text-sm text-slate-700 leading-relaxed max-w-2xl jp-wrap">
               {LEVEL_DESCRIPTIONS[selectedLevel]}
             </p>
           </div>
@@ -879,20 +896,20 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                             <div className="flex items-center gap-1.5 mb-1.5">
                               {renderStatusCue(status)}
                               <span
-                                className="text-slate-300 text-xs"
+                                className="text-slate-400 text-xs"
                                 aria-hidden="true"
                               >
                                 ·
                               </span>
-                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
                                 {totalQ} câu
                               </span>
                             </div>
 
-                            <h4 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug text-balance group-hover:text-slate-950">
+                            <h4 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug text-balance jp-wrap group-hover:text-slate-950">
                               {topic.topicTitle}
                             </h4>
-                            <p className="mt-1 text-xs sm:text-[13px] text-slate-600 leading-relaxed line-clamp-2">
+                            <p className="mt-1 text-xs sm:text-[13px] text-slate-700 leading-relaxed jp-wrap">
                               {topic.subtitle}
                             </p>
                           </div>
@@ -906,7 +923,7 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                         </div>
 
                         {/* Bottom Row: High Score Progress + Action Cue */}
-                        <div className="relative z-10 mt-4 pt-3 border-t border-slate-900/8">
+                        <div className="relative z-10 mt-4 pt-3 border-t border-slate-900/10">
                           <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                             {bestScore !== null ? (
                               <span className="inline-flex items-center gap-1 text-slate-800 tabular-nums">
@@ -919,7 +936,7 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                                 </span>
                               </span>
                             ) : (
-                              <span className="text-slate-500 font-medium">
+                              <span className="text-slate-600 font-medium">
                                 Chưa luyện tập
                               </span>
                             )}
@@ -977,12 +994,12 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 <span className="text-sm font-extrabold text-[#2F2A24]">
                   Ghiền tiếng Nhật
                 </span>
-                <span className="text-xs font-medium text-[#8C7B65]">
+                <span className="text-xs font-semibold text-[#635646]">
                   · ghientiengnhat.io.vn
                 </span>
               </div>
-              <p className="text-xs text-[#6B5F50] leading-relaxed">
-                <span className="font-jp font-semibold text-[#5A4E3F]">
+              <p className="text-xs text-[#55493C] leading-relaxed jp-wrap">
+                <span className="font-jp font-semibold text-[#473D31]">
                   毎日少しずつ
                 </span>{" "}
                 — Mỗi ngày 10 câu phản xạ nhẹ nhàng từ Nhập môn, JLPT N5–N1 đến
@@ -990,8 +1007,8 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
               </p>
             </div>
 
-            <div className="space-y-1.5 text-xs text-[#5E5346]">
-              <div className="font-extrabold text-[#3E362D]">
+            <div className="space-y-1.5 text-xs text-[#4F4438]">
+              <div className="font-extrabold text-[#2F2A24]">
                 Liên hệ &amp; Cộng đồng
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1003,7 +1020,7 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                 >
                   Fanpage: Vì tương lai đạt N1 tiếng Nhật
                 </a>
-                <span className="text-[#C8BCAE]" aria-hidden="true">
+                <span className="text-[#A89A89]" aria-hidden="true">
                   ·
                 </span>
                 <a
@@ -1015,14 +1032,14 @@ export const TopicHubScreen: React.FC<TopicHubScreenProps> = ({
                   TikTok: @jpoplovesong
                 </a>
               </div>
-              <p className="text-[11px] text-[#7E7160]">
+              <p className="text-[11px] text-[#5F5345]">
                 Góp ý bài học, báo lỗi từ vựng hoặc hợp tác: nhắn tin trực tiếp
                 qua Fanpage.
               </p>
             </div>
           </div>
 
-          <div className="pt-4 border-t border-[#E4DBCC]/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8B7D6B]">
+          <div className="pt-4 border-t border-[#E4DBCC]/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5F5345]">
             <span>© {new Date().getFullYear()} Ghiền tiếng Nhật</span>
 
             {/* Subtly fading creator signature ("ẩn ẩn hiện hiện") */}

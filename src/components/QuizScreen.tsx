@@ -272,6 +272,15 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (!isAnswered) {
         if (e.key === "1" || e.key.toLowerCase() === "a") {
           submitAnswer("A", false);
@@ -347,7 +356,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
 
           <span
             className={`text-[11px] sm:text-xs font-bold truncate text-center flex-1 px-1 ${
-              showRomajiStrip ? "text-slate-700" : "text-slate-400 italic"
+              showRomajiStrip ? "text-slate-700" : "text-slate-600 italic"
             }`}
           >
             {showRomajiStrip ? option.romaji : "Tự đọc Kanji"}
@@ -378,14 +387,14 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           }`}
         >
           <span
-            className={`font-jp font-black text-slate-900 leading-[1.45] break-words ${getJapaneseSizeClass(
+            className={`font-jp font-black text-slate-900 leading-[1.45] ${getJapaneseSizeClass(
               option.kanji
             )}`}
           >
             {renderRubyText(
               option,
               showFurigana,
-              "font-jp text-[11px] sm:text-xs font-bold text-slate-500 tracking-tight"
+              "font-jp text-[11px] sm:text-xs font-bold text-slate-600 tracking-tight"
             )}
           </span>
 
@@ -556,15 +565,15 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           {/* Elevated White Question Card */}
           <div className="relative z-10 bg-white rounded-[22px] sm:rounded-[26px] border border-white/90 shadow-[0_10px_28px_rgba(15,23,42,0.07)] px-4 sm:px-7 py-4 sm:py-6 flex flex-col items-center justify-center text-center shrink-0">
             {currentQuestion.englishHint && (
-              <p className="text-xs sm:text-sm font-semibold italic text-slate-400 mb-1">
+              <p className="text-xs sm:text-sm font-semibold italic text-slate-600 mb-1">
                 {currentQuestion.englishHint}
               </p>
             )}
-            <h2 className="text-xl sm:text-2xl md:text-[28px] font-extrabold text-slate-900 leading-snug text-balance">
+            <h2 className="text-xl sm:text-2xl md:text-[28px] font-extrabold text-slate-900 leading-snug text-balance jp-wrap">
               {currentQuestion.questionVi}
             </h2>
             <div className="mt-1.5 flex items-center justify-center gap-2 max-w-full">
-              <p className="text-xs sm:text-sm font-bold text-slate-500 font-jp">
+              <p className="text-xs sm:text-sm font-bold text-slate-600 font-jp">
                 {currentQuestion.promptJp}
               </p>
               {promptSpeechText && (
@@ -722,7 +731,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                   </div>
 
                   {/* Beginner-friendly usage & Kanji note */}
-                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
+                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed jp-wrap">
                     {currentQuestion.explanation}
                   </p>
                 </div>

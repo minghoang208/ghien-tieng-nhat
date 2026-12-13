@@ -149,7 +149,7 @@ function renderRubyOption(option: QuizOption, showFurigana: boolean) {
       <ruby>
         {option.kanji}
         <rp>(</rp>
-        <rt className="font-jp text-[11px] font-semibold text-slate-500">
+        <rt className="font-jp text-[11px] font-semibold text-slate-600">
           {option.furigana}
         </rt>
         <rp>)</rp>
@@ -527,10 +527,10 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
                   {recommendation.nextTopic.stageNumber}:{" "}
                   {recommendation.nextTopic.stageTitle}
                 </div>
-                <h3 className="mt-0.5 text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                <h3 className="mt-0.5 text-base sm:text-lg font-extrabold text-slate-900 leading-snug jp-wrap">
                   {recommendation.nextTopic.topicTitle}
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-600 line-clamp-2">
+                <p className="mt-0.5 text-xs text-slate-700 leading-relaxed jp-wrap">
                   {recommendation.nextTopic.subtitle}
                 </p>
               </div>
@@ -1014,7 +1014,7 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
 
                         {rec.question.promptJp && (
                           <div className="mt-1 flex items-center gap-1.5">
-                            <span className="font-jp text-xs font-semibold text-slate-500">
+                            <span className="font-jp text-xs font-semibold text-slate-600">
                               {rec.question.promptJp}
                             </span>
                             {hasSpeakablePrompt && (
@@ -1096,7 +1096,7 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
                           </div>
                         )}
 
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        <p className="mt-1.5 text-xs text-slate-700 leading-relaxed jp-wrap">
                           {rec.question.explanation}
                         </p>
                       </div>

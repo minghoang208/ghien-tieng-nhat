@@ -79,13 +79,101 @@ export function isValidPin4(pin: string): boolean {
   return /^\d{4}$/.test(pin);
 }
 
+const TELEX_BASE_CHAR_MAP: Record<string, string> = {
+  "\u0102": "AW", // Ă
+  "\u0103": "AW", // ă
+  "\u00C2": "AA", // Â
+  "\u00E2": "AA", // â
+  "\u00CA": "EE", // Ê
+  "\u00EA": "EE", // ê
+  "\u00D4": "OO", // Ô
+  "\u00F4": "OO", // ô
+  "\u01A0": "OW", // Ơ
+  "\u01A1": "OW", // ơ
+  "\u0110": "DD", // Đ
+  "\u0111": "DD", // đ
+};
+
+const TELEX_TONE_MARK_MAP: Record<string, string> = {
+  "\u0301": "S", // acute (sắc)
+  "\u0300": "F", // grave (huyền)
+  "\u0309": "R", // hook above (hỏi)
+  "\u0303": "X", // tilde (ngã)
+  "\u0323": "J", // dot below (nặng)
+};
+
+function expandImeCharForCaptcha(
+  ch: string,
+  prevCharAtIndex: string | undefined
+): string {
+  if (ch === "\u01B0" || ch === "\u01AF") {
+    // Telex turns "w" into "ư"/"Ư", and "u"+"w" into "ư"/"Ư"
+    return prevCharAtIndex === "U" ? "UW" : "W";
+  }
+
+  const direct = TELEX_BASE_CHAR_MAP[ch];
+  if (direct) return direct;
+
+  const nfd = ch.normalize("NFD");
+  if (nfd.length === 1) {
+    return ch.toUpperCase();
+  }
+
+  const base = nfd[0].toUpperCase();
+  const marks = nfd.slice(1);
+  let out = base;
+
+  if (marks.includes("\u031B")) {
+    // Horn mark (ơ / ư with tone)
+    if (base === "U") {
+      out = prevCharAtIndex === "U" ? "UW" : "W";
+    } else if (base === "O") {
+      out = "OW";
+    }
+  } else if (marks.includes("\u0306") && base === "A") {
+    // Breve (ă with tone)
+    out = "AW";
+  } else if (
+    marks.includes("\u0302") &&
+    (base === "A" || base === "E" || base === "O")
+  ) {
+    // Circumflex (â / ê / ô with tone)
+    out = base + base;
+  }
+
+  for (const mark of marks) {
+    const toneLetter = TELEX_TONE_MARK_MAP[mark];
+    if (toneLetter) {
+      out += toneLetter;
+    }
+  }
+  return out;
+}
+
 /**
  * Sanitizes visual CAPTCHA input to uppercase ASCII alphanumerics only (max 4 chars).
+ * Safely preserves W/w even when Vietnamese Telex (w -> ư, aw -> ă, ow -> ơ, uw -> ư)
+ * or Japanese fullwidth IME (ｗ -> W) is active.
  */
-export function sanitizeCaptchaInput(raw: unknown, maxLength = 4): string {
+export function sanitizeCaptchaInput(
+  raw: unknown,
+  maxLength = 4,
+  prevValue = ""
+): string {
   if (typeof raw !== "string") return "";
-  return raw
+  const normalized = raw
     .replace(CONTROL_AND_BIDI_RE, "")
+    .normalize("NFKC")
+    .normalize("NFC");
+  const prevUpper = prevValue.toUpperCase();
+  const chars = Array.from(normalized);
+
+  let expanded = "";
+  for (let i = 0; i < chars.length; i++) {
+    expanded += expandImeCharForCaptcha(chars[i], prevUpper[i]);
+  }
+
+  return expanded
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, maxLength);
