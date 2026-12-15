@@ -1,6 +1,7 @@
 // Multi-tier Japanese Pronunciation (Web Speech ja-JP -> HTMLAudio TTS Fallback) + Synthesized WAV SFX Engine
 // Ensures learners hear natural Japanese pronunciation even when their device has no ja-JP OS voice installed.
 import { isSafeAudioSourceUrl, sanitizePlainText } from "./security";
+import { PREBAKED_AUDIO_MAP } from "../data/audioManifest";
 
 interface ToneNote {
   freq: number;
@@ -143,6 +144,8 @@ export function buildPublicJapaneseTtsUrls(cleanText: string): string[] {
  * Picks the best available Japanese voice from a SpeechSynthesisVoice list,
  * prioritizing `ja-JP` or any `ja*` voice and high-quality local voices.
  */
+function buildPrebakedAudioUrl(f: string): string | null { if (!/^[a-z0-9_-]+\.mp3$/i.test(f)) return null; const b = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/"; return `${b.endsWith("/") ? b : b + "/"}audio/${f}`; }
+
 export function selectBestJapaneseVoice(
   voices: readonly SpeechSynthesisVoice[]
 ): SpeechSynthesisVoice | null {
@@ -546,6 +549,8 @@ class JapaneseAudioEngine {
    */
   public preloadJapanese(text: string): void {
     if (typeof window === "undefined") return;
+    const cc = sanitizeJapaneseSpeechText(text);
+    if (!cc || PREBAKED_AUDIO_MAP[cc]) return;
     const { jaVoice } = this.refreshVoices();
     if (jaVoice) return;
     const cleanText = sanitizeJapaneseSpeechText(text);
@@ -563,14 +568,15 @@ class JapaneseAudioEngine {
     rate: number,
     seq: number,
     slotId: string | null,
-    noReferrer = false
+    noReferrer = false,
+    trustedLocalAsset = false
   ): Promise<boolean> {
     return new Promise((resolve) => {
       if (seq !== this.speakSeq) {
         resolve(true);
         return;
       }
-      if (!isSafeAudioSourceUrl(url)) {
+      if (!trustedLocalAsset && !isSafeAudioSourceUrl(url)) {
         resolve(false);
         return;
       }
@@ -996,6 +1002,20 @@ class JapaneseAudioEngine {
         this.speechAudio.currentTime = 0;
       } catch {
         // Ignore
+      }
+    }
+
+    const pbFile = PREBAKED_AUDIO_MAP[cleanText];
+    if (pbFile) {
+      const pbUrl = buildPrebakedAudioUrl(pbFile);
+      if (pbUrl) {
+        this.setPlaybackState(slotId, "loading");
+        const runPb = async () => {
+          const ok = await this.playUrlOnSpeechAudio(pbUrl, rate, seq, slotId, false, true);
+          if (!ok && seq === this.speakSeq) void this.playAudioTtsFallbackChain(cleanText, rate, seq, slotId, silentIfUnavailable);
+        };
+        if (delayMs > 0) { this.speakDelayTimer = window.setTimeout(() => { this.speakDelayTimer = null; if (seq === this.speakSeq) void runPb(); }, delayMs); } else { void runPb(); }
+        return;
       }
     }
 
