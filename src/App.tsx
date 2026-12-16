@@ -53,6 +53,7 @@ import { SummaryScreen } from "./components/SummaryScreen";
 import { LoginModal } from "./components/LoginModal";
 import { BadgeShowcaseModal } from "./components/BadgeShowcaseModal";
 import { RoadmapProfileModal } from "./components/RoadmapProfileModal";
+import { SakuraAmbientLayer } from "./components/SakuraAmbientLayer";
 
 type ScreenState = "hub" | "quiz" | "summary";
 
@@ -523,6 +524,8 @@ function GhienTiengNhatApp() {
         }
         onSaveRoadmapProfile={handleSaveRoadmapProfile}
       />
+
+      <SakuraAmbientLayer isQuizScreen={screen === "quiz"} />
 
       {speechNotice && (
         <div
