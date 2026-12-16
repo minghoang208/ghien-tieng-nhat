@@ -57,33 +57,113 @@ function getSpeechString(option: QuizOption): string {
   return option.speechText || option.furigana || option.kanji;
 }
 
-function getJapaneseSizeClass(kanji: string): string {
-  const len = kanji.length;
-  if (len <= 4) return "text-2xl sm:text-4xl";
-  if (len <= 8) return "text-xl sm:text-3xl";
-  if (len <= 12) return "text-lg sm:text-2xl";
-  return "text-base sm:text-xl";
+function isLongOrPhraseOption(option: QuizOption): boolean {
+  return option.kanji.length >= 9 || /[、。！？\s]/.test(option.kanji);
 }
 
-function renderRubyText(
+function getJapaneseSizeClass(kanji: string): string {
+  const len = kanji.length;
+  if (len <= 4) return "text-3xl sm:text-4xl";
+  if (len <= 10) return "text-2xl sm:text-[32px]";
+  if (len <= 20) return "text-[22px] sm:text-[28px]";
+  return "text-xl sm:text-[25px]";
+}
+
+function toHira(str: string): string {
+  return str.replace(/[\u30A1-\u30F6]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0x60)
+  );
+}
+
+export function renderRubyText(
   option: QuizOption,
   showFurigana: boolean,
-  rtClassName = "text-[11px] sm:text-xs font-semibold text-slate-500"
-) {
-  const hasDistinctFurigana = Boolean(
-    option.furigana && option.furigana.trim() !== option.kanji.trim()
-  );
-  if (showFurigana && hasDistinctFurigana) {
-    return (
-      <ruby className="ruby-align-center">
-        {option.kanji}
-        <rp>(</rp>
-        <rt className={rtClassName}>{option.furigana}</rt>
-        <rp>)</rp>
-      </ruby>
-    );
+  rtClassName = "font-jp text-xs sm:text-[13px] font-bold text-slate-600"
+): React.ReactNode {
+  const kanji = option.kanji;
+  const furigana = option.furigana?.trim() || "";
+  if (!showFurigana || !furigana || furigana === kanji.trim()) {
+    return kanji;
   }
-  return option.kanji;
+
+  const tokens = kanji.match(/[一-龯々〆ヵヶ]+|[^一-龯々〆ヵヶ]+/g);
+  if (!tokens || tokens.length === 0) return kanji;
+
+  const normFuri = toHira(furigana);
+  let fIdx = 0;
+  const nodes: React.ReactNode[] = [];
+  let aligned = true;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const isKanjiRun = /^[一-龯々〆ヵヶ]+$/.test(tok);
+
+    if (!isKanjiRun) {
+      const normTok = toHira(tok);
+      if (normFuri.startsWith(normTok, fIdx)) {
+        fIdx += normTok.length;
+        nodes.push(<React.Fragment key={i}>{tok}</React.Fragment>);
+      } else {
+        aligned = false;
+        break;
+      }
+    } else {
+      let nextAnchor = "";
+      for (let j = i + 1; j < tokens.length; j++) {
+        if (!/^[一-龯々〆ヵヶ]+$/.test(tokens[j])) {
+          nextAnchor = toHira(tokens[j]);
+          break;
+        }
+      }
+
+      if (!nextAnchor) {
+        const reading = furigana.slice(fIdx);
+        if (!reading) {
+          aligned = false;
+          break;
+        }
+        fIdx = furigana.length;
+        nodes.push(
+          <ruby key={i}>
+            {tok}
+            <rp>(</rp>
+            <rt className={rtClassName}>{reading}</rt>
+            <rp>)</rp>
+          </ruby>
+        );
+      } else {
+        const searchFrom = fIdx + tok.length;
+        const foundAt = normFuri.indexOf(nextAnchor, searchFrom);
+        if (foundAt === -1) {
+          aligned = false;
+          break;
+        }
+        const reading = furigana.slice(fIdx, foundAt);
+        fIdx = foundAt;
+        nodes.push(
+          <ruby key={i}>
+            {tok}
+            <rp>(</rp>
+            <rt className={rtClassName}>{reading}</rt>
+            <rp>)</rp>
+          </ruby>
+        );
+      }
+    }
+  }
+
+  if (aligned && fIdx === furigana.length) {
+    return nodes;
+  }
+
+  return (
+    <ruby>
+      {kanji}
+      <rp>(</rp>
+      <rt className={rtClassName}>{furigana}</rt>
+      <rp>)</rp>
+    </ruby>
+  );
 }
 
 export const QuizScreen: React.FC<QuizScreenProps> = ({
@@ -317,6 +397,10 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     ? Math.min(1, (QUESTION_TIMER_SECONDS - remainingSeconds) / QUESTION_TIMER_SECONDS)
     : (currentIndex + (isAnswered ? 1 : 0.15)) / totalQuestions;
 
+  const useStackedOptions =
+    isLongOrPhraseOption(currentQuestion.optionA) ||
+    isLongOrPhraseOption(currentQuestion.optionB);
+
   const renderDuelOption = (slot: "A" | "B", option: QuizOption) => {
     const isCorrectCard = currentQuestion.correctOption === slot;
     const isChosenCard = selectedOption === slot;
@@ -357,7 +441,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
       >
         {/* Top Romaji Strip + Standalone Speaker Button */}
         <div
-          className={`flex items-center justify-between gap-1.5 px-2.5 sm:px-3.5 py-2 border-b-[1.5px] ${dividerClass} bg-white/60`}
+          className={`flex items-center justify-between gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 border-b-[1.5px] ${dividerClass} bg-white/60`}
         >
           <span
             className={`text-xs sm:text-sm font-extrabold shrink-0 ${slotLetterClass}`}
@@ -366,7 +450,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           </span>
 
           <span
-            className={`min-w-0 flex-1 px-1 text-center text-[11px] sm:text-xs font-bold leading-snug whitespace-normal break-words ${
+            className={`min-w-0 flex-1 px-1.5 text-center text-xs sm:text-[13px] font-bold leading-snug whitespace-normal break-words ${
               showRomajiStrip ? "text-slate-700" : "text-slate-600 italic"
             }`}
           >
@@ -393,19 +477,27 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           type="button"
           disabled={isAnswered}
           onClick={() => submitAnswer(slot, false)}
-          className={`flex-1 w-full px-2.5 sm:px-4 py-3.5 sm:py-5 flex flex-col items-center justify-center text-center min-h-[108px] sm:min-h-[136px] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-sky-500 ${
+          className={`flex-1 w-full px-4 sm:px-7 ${
+            useStackedOptions
+              ? isAnswered
+                ? "py-2.5 sm:py-3.5 min-h-[78px] sm:min-h-[92px]"
+                : "py-4 sm:py-5 min-h-[94px] sm:min-h-[112px]"
+              : "py-4 sm:py-5 min-h-[112px] sm:min-h-[140px]"
+          } flex flex-col items-center justify-center text-center focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-sky-500 ${
             isAnswered ? "cursor-default" : "cursor-pointer"
           }`}
         >
           <span
-            className={`font-jp font-black text-slate-900 leading-[1.45] ${getJapaneseSizeClass(
+            className={`w-full max-w-full min-w-0 font-jp font-black text-slate-900 ${
+              showFurigana ? "leading-[2.05]" : "leading-[1.5]"
+            } whitespace-normal break-words ${getJapaneseSizeClass(
               option.kanji
             )}`}
           >
             {renderRubyText(
               option,
               showFurigana,
-              "font-jp text-[11px] sm:text-xs font-bold text-slate-600 tracking-tight"
+              "font-jp text-xs sm:text-[13px] font-bold text-slate-600 tracking-tight"
             )}
           </span>
 
@@ -610,7 +702,13 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           </div>
 
           {/* 2 Big Duel Option Cards (A vs B) */}
-          <div className="relative z-10 grid grid-cols-2 gap-2.5 sm:gap-4 shrink-0">
+          <div
+            className={`relative z-10 grid ${
+              useStackedOptions
+                ? "grid-cols-1 gap-2.5 sm:gap-3.5"
+                : "grid-cols-2 gap-3 sm:gap-4"
+            } shrink-0`}
+          >
             {renderDuelOption("A", currentQuestion.optionA)}
             {renderDuelOption("B", currentQuestion.optionB)}
           </div>

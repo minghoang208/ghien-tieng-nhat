@@ -62,6 +62,7 @@ import {
 import { MascotThumbnail } from "./MascotThumbnail";
 import { TopicPatternSvg } from "./TopicPatternSvg";
 import { SparklingBadgeIcon } from "./SparklingBadgeIcon";
+import { renderRubyText } from "./QuizScreen";
 
 interface SummaryScreenProps {
   topic: QuizTopic;
@@ -141,22 +142,11 @@ function getPraiseByScore(
 }
 
 function renderRubyOption(option: QuizOption, showFurigana: boolean) {
-  const hasDistinctFurigana = Boolean(
-    option.furigana && option.furigana.trim() !== option.kanji.trim()
+  return renderRubyText(
+    option,
+    showFurigana,
+    "font-jp text-[11px] font-semibold text-slate-600"
   );
-  if (showFurigana && hasDistinctFurigana) {
-    return (
-      <ruby>
-        {option.kanji}
-        <rp>(</rp>
-        <rt className="font-jp text-[11px] font-semibold text-slate-600">
-          {option.furigana}
-        </rt>
-        <rp>)</rp>
-      </ruby>
-    );
-  }
-  return option.kanji;
 }
 
 async function copyTextSafely(text: string): Promise<boolean> {
