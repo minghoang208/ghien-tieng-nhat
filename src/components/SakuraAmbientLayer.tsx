@@ -1,50 +1,61 @@
 import React, { useEffect, useRef, useState } from "react";
 import { audioEngine } from "../utils/audioEngine";
+import { BGM_PLAYLIST } from "../data/bgmManifest";
 
 const SAKURA_PREF_KEY = "ghien_tieng_nhat_sakura_v1";
 const BGM_PREF_KEY = "ghien_tieng_nhat_bgm_v1";
-const CUSTOM_BGM_PATH = "/audio/bgm-sakura.mp3";
 
-const KOTO_MELODY: ReadonlyArray<[number, number]> = [
-  [440.0, 1], [440.0, 1], [493.88, 2],
+const KOTO_FALLBACK: ReadonlyArray<[number, number]> = [
   [440.0, 1], [440.0, 1], [493.88, 2],
   [440.0, 1], [493.88, 1], [587.33, 1], [493.88, 1],
   [440.0, 1], [493.88, 0.5], [440.0, 0.5], [392.0, 2],
   [329.63, 1], [293.66, 1], [329.63, 1], [392.0, 1],
   [329.63, 1.5], [293.66, 0.5], [293.66, 2],
-  [587.33, 1], [659.25, 1], [587.33, 1], [493.88, 1],
-  [440.0, 1], [493.88, 1], [392.0, 2],
-  [329.63, 1], [392.0, 1], [440.0, 1], [493.88, 1],
-  [440.0, 2], [293.66, 2],
 ];
 
-class TraditionalJapaneseBgm {
+function buildShuffledQueue(length: number, avoidFirst = -1): number[] {
+  const arr = Array.from({ length }, (_, i) => i);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  if (arr.length > 1 && arr[0] === avoidFirst) {
+    [arr[0], arr[1]] = [arr[1], arr[0]];
+  }
+  return arr;
+}
+
+class PlaylistBgmPlayer {
   private enabled = false;
   private ducked = false;
+  private audio: HTMLAudioElement | null = null;
+  private queue: number[] = [];
+  private cursor = 0;
+  private currentTrackIdx = -1;
+  private errorStreak = 0;
+
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private stepTimer: number | null = null;
-  private customAudio: HTMLAudioElement | null = null;
-  private customMode: "unknown" | "available" | "none" = "unknown";
   private stepIdx = 0;
 
-  private targetGain(): number {
-    return this.ducked ? 0.032 : 0.13;
+  private targetVolume(): number {
+    return this.ducked ? 0.06 : 0.24;
   }
 
-  private targetHtmlVolume(): number {
-    return this.ducked ? 0.06 : 0.22;
+  private targetSynthGain(): number {
+    return this.ducked ? 0.03 : 0.12;
   }
 
   public setDucked(isDucked: boolean): void {
     this.ducked = isDucked;
+    if (this.audio) {
+      this.audio.volume = this.targetVolume();
+    }
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(this.targetGain(), now, 0.12);
-    }
-    if (this.customAudio) {
-      this.customAudio.volume = this.targetHtmlVolume();
+      this.masterGain.gain.setTargetAtTime(this.targetSynthGain(), now, 0.12);
     }
   }
 
@@ -62,9 +73,9 @@ class TraditionalJapaneseBgm {
       window.clearTimeout(this.stepTimer);
       this.stepTimer = null;
     }
-    if (this.customAudio && !this.customAudio.paused) {
+    if (this.audio && !this.audio.paused) {
       try {
-        this.customAudio.pause();
+        this.audio.pause();
       } catch {
         // Ignore
       }
@@ -74,126 +85,122 @@ class TraditionalJapaneseBgm {
     }
   }
 
-  private async checkCustomMp3(): Promise<boolean> {
-    if (this.customMode === "available") return true;
-    if (this.customMode === "none") return false;
-    try {
-      const res = await fetch(CUSTOM_BGM_PATH, { method: "HEAD" });
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-      if (res.ok && ct.includes("audio")) {
-        this.customMode = "available";
-        return true;
+  private ensurePlaylistAudio(): HTMLAudioElement {
+    if (this.audio) return this.audio;
+    const el = new Audio();
+    el.preload = "auto";
+    el.onended = () => {
+      this.errorStreak = 0;
+      this.advanceTrack(true);
+    };
+    el.onerror = () => {
+      this.errorStreak += 1;
+      if (this.errorStreak < BGM_PLAYLIST.length) {
+        this.advanceTrack(true);
+      } else {
+        void this.startKotoFallback();
       }
-    } catch {
-      // Ignore
-    }
-    this.customMode = "none";
-    return false;
+    };
+    this.audio = el;
+    return el;
   }
 
-  private pluckKoto(freq: number, isBass = false): void {
+  private loadTrackAtCursor(autoPlay: boolean): void {
+    if (BGM_PLAYLIST.length === 0) return;
+    if (this.queue.length === 0) {
+      this.queue = buildShuffledQueue(BGM_PLAYLIST.length);
+      this.cursor = 0;
+    }
+    const idx = this.queue[this.cursor];
+    this.currentTrackIdx = idx;
+    const el = this.ensurePlaylistAudio();
+    const url = BGM_PLAYLIST[idx];
+    if (!el.src.endsWith(url)) {
+      el.src = url;
+    }
+    el.volume = this.targetVolume();
+    if (autoPlay && this.enabled && !document.hidden) {
+      void el.play().catch(() => {});
+    }
+  }
+
+  private advanceTrack(autoPlay: boolean): void {
+    if (BGM_PLAYLIST.length === 0) return;
+    this.cursor += 1;
+    if (this.cursor >= this.queue.length) {
+      this.queue = buildShuffledQueue(BGM_PLAYLIST.length, this.currentTrackIdx);
+      this.cursor = 0;
+    }
+    this.loadTrackAtCursor(autoPlay);
+  }
+
+  public skipNext(): void {
+    if (BGM_PLAYLIST.length <= 1) return;
+    this.errorStreak = 0;
+    this.advanceTrack(this.enabled);
+  }
+
+  private pluckKoto(freq: number): void {
     if (!this.ctx || !this.masterGain || this.ctx.state !== "running") return;
     const now = this.ctx.currentTime;
-    const osc1 = this.ctx.createOscillator();
-    const osc2 = this.ctx.createOscillator();
+    const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const env = this.ctx.createGain();
-
-    osc1.type = "triangle";
-    osc1.frequency.setValueAtTime(freq, now);
-    osc2.type = "sine";
-    osc2.frequency.setValueAtTime(freq * 2, now);
-
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(isBass ? 750 : 1650, now);
-
-    const peak = isBass ? 0.24 : 0.34;
-    const decay = isBass ? 2.4 : 1.75;
+    filter.frequency.setValueAtTime(1550, now);
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peak, now + 0.014);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + decay);
-
-    const overtoneGain = this.ctx.createGain();
-    overtoneGain.gain.setValueAtTime(0.22, now);
-
-    osc1.connect(filter);
-    osc2.connect(overtoneGain);
-    overtoneGain.connect(filter);
+    env.gain.linearRampToValueAtTime(0.32, now + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.7);
+    osc.connect(filter);
     filter.connect(env);
     env.connect(this.masterGain);
-
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + decay + 0.05);
-    osc2.stop(now + decay + 0.05);
+    osc.start(now);
+    osc.stop(now + 1.75);
   }
 
-  private scheduleNextNote(): void {
+  private async startKotoFallback(): Promise<void> {
     if (!this.enabled || document.hidden) return;
-    const [freq, beats] = KOTO_MELODY[this.stepIdx % KOTO_MELODY.length];
-    this.pluckKoto(freq, false);
-    if (this.stepIdx % 4 === 0) {
-      this.pluckKoto(this.stepIdx % 8 === 0 ? 146.83 : 220.0, true);
-    }
-    this.stepIdx = (this.stepIdx + 1) % KOTO_MELODY.length;
-    this.stepTimer = window.setTimeout(() => {
-      this.scheduleNextNote();
-    }, Math.round(beats * 680));
-  }
-
-  public async tryStart(): Promise<void> {
-    if (!this.enabled || typeof window === "undefined" || document.hidden) {
-      return;
-    }
-
-    const hasCustom = await this.checkCustomMp3();
-    if (!this.enabled) return;
-
-    if (hasCustom) {
-      try {
-        if (!this.customAudio) {
-          this.customAudio = new Audio(CUSTOM_BGM_PATH);
-          this.customAudio.loop = true;
-          this.customAudio.preload = "auto";
-        }
-        this.customAudio.volume = this.targetHtmlVolume();
-        if (this.customAudio.paused) {
-          await this.customAudio.play();
-        }
-        return;
-      } catch {
-        // Blocked until user gesture
-        return;
-      }
-    }
-
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return;
-
       if (!this.ctx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.setValueAtTime(this.targetGain(), this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime(this.targetSynthGain(), this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
       }
-
-      if (this.ctx.state === "suspended") {
-        await this.ctx.resume();
-      }
+      if (this.ctx.state === "suspended") await this.ctx.resume();
       if (this.ctx.state === "running" && this.stepTimer === null) {
-        this.scheduleNextNote();
+        const loop = () => {
+          if (!this.enabled || document.hidden) return;
+          const [freq, beats] = KOTO_FALLBACK[this.stepIdx % KOTO_FALLBACK.length];
+          this.pluckKoto(freq);
+          this.stepIdx = (this.stepIdx + 1) % KOTO_FALLBACK.length;
+          this.stepTimer = window.setTimeout(loop, Math.round(beats * 680));
+        };
+        loop();
       }
     } catch {
-      // Waiting for user gesture
+      // Waiting for gesture
     }
+  }
+
+  public async tryStart(): Promise<void> {
+    if (!this.enabled || typeof window === "undefined" || document.hidden) return;
+    if (BGM_PLAYLIST.length > 0 && this.errorStreak < BGM_PLAYLIST.length) {
+      this.loadTrackAtCursor(true);
+      return;
+    }
+    await this.startKotoFallback();
   }
 }
 
-const bgmPlayer = new TraditionalJapaneseBgm();
+const bgmPlayer = new PlaylistBgmPlayer();
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   if (typeof window === "undefined") return fallback;
@@ -242,43 +249,36 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
   );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Sync background music with toggle, user gesture unlock, speech ducking, and tab visibility
   useEffect(() => {
     bgmPlayer.setEnabled(bgmOn);
 
-    const onFirstGesture = () => {
+    const onGesture = () => {
       if (bgmOn) void bgmPlayer.tryStart();
     };
-    const onVisChange = () => {
-      if (document.hidden) {
-        bgmPlayer.pause();
-      } else if (bgmOn) {
-        void bgmPlayer.tryStart();
-      }
+    const onVis = () => {
+      if (document.hidden) bgmPlayer.pause();
+      else if (bgmOn) void bgmPlayer.tryStart();
     };
 
-    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
-    window.addEventListener("keydown", onFirstGesture, { passive: true });
-    document.addEventListener("visibilitychange", onVisChange);
+    window.addEventListener("pointerdown", onGesture, { passive: true });
+    window.addEventListener("keydown", onGesture, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
 
     const unsubPlayback = audioEngine.onPlaybackState((state) => {
       bgmPlayer.setDucked(state.status !== "idle");
     });
 
     return () => {
-      window.removeEventListener("pointerdown", onFirstGesture);
-      window.removeEventListener("keydown", onFirstGesture);
-      document.removeEventListener("visibilitychange", onVisChange);
+      window.removeEventListener("pointerdown", onGesture);
+      window.removeEventListener("keydown", onGesture);
+      document.removeEventListener("visibilitychange", onVis);
       unsubPlayback();
     };
   }, [bgmOn]);
 
-  // Lightweight 60fps falling sakura petals canvas
   useEffect(() => {
     if (!sakuraOn || typeof window === "undefined") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -328,7 +328,6 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
       ctx.rotate(p.rot);
       const scaleY = 0.45 + 0.55 * Math.abs(Math.cos(p.flip));
       ctx.scale(1, scaleY);
-
       const s = p.size;
       ctx.beginPath();
       ctx.moveTo(0, s * 0.65);
@@ -351,14 +350,12 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
           p.y += p.speedY;
           p.rot += p.rotSpeed;
           p.flip += p.flipSpeed;
-
           if (p.y > height + 18) {
             p.y = -14;
             p.x = Math.random() * width;
           }
           if (p.x > width + 18) p.x = -14;
           if (p.x < -18) p.x = width + 14;
-
           drawPetal(p);
         }
       }
@@ -373,22 +370,6 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
     };
   }, [sakuraOn]);
 
-  const toggleSakura = () => {
-    setSakuraOn((prev) => {
-      const next = !prev;
-      writeBoolPref(SAKURA_PREF_KEY, next);
-      return next;
-    });
-  };
-
-  const toggleBgm = () => {
-    setBgmOn((prev) => {
-      const next = !prev;
-      writeBoolPref(BGM_PREF_KEY, next);
-      return next;
-    });
-  };
-
   return (
     <>
       {sakuraOn && (
@@ -399,7 +380,6 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
         />
       )}
 
-      {/* Discreet Floating Ambient Controls (Sakura + Traditional Japanese Loop) */}
       <div
         className={`fixed ${
           isQuizScreen
@@ -410,12 +390,14 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
         <button
           type="button"
           aria-pressed={sakuraOn}
-          onClick={toggleSakura}
-          title={
-            sakuraOn
-              ? "Hiệu ứng hoa anh đào đang BẬT — Bấm để tắt"
-              : "Hiệu ứng hoa anh đào đang TẮT — Bấm để bật"
+          onClick={() =>
+            setSakuraOn((v) => {
+              const n = !v;
+              writeBoolPref(SAKURA_PREF_KEY, n);
+              return n;
+            })
           }
+          title={sakuraOn ? "Tắt hiệu ứng hoa rơi" : "Bật hiệu ứng hoa rơi"}
           className={`h-7 px-2 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
             sakuraOn
               ? "bg-pink-100/90 text-pink-800"
@@ -429,12 +411,14 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
         <button
           type="button"
           aria-pressed={bgmOn}
-          onClick={toggleBgm}
-          title={
-            bgmOn
-              ? "Nhạc nền Koto Nhật Bản đang BẬT — Bấm để tắt"
-              : "Nhạc nền Koto Nhật Bản đang TẮT — Bấm để bật"
+          onClick={() =>
+            setBgmOn((v) => {
+              const n = !v;
+              writeBoolPref(BGM_PREF_KEY, n);
+              return n;
+            })
           }
+          title={bgmOn ? "Tắt nhạc nền" : "Bật nhạc nền"}
           className={`h-7 px-2 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
             bgmOn
               ? "bg-amber-100/90 text-amber-900"
@@ -444,6 +428,18 @@ export const SakuraAmbientLayer: React.FC<{ isQuizScreen?: boolean }> = ({
           <span aria-hidden="true">{bgmOn ? "🎵" : "🔇"}</span>
           <span className="hidden sm:inline text-[11px]">Nhạc nền</span>
         </button>
+
+        {bgmOn && BGM_PLAYLIST.length > 1 && (
+          <button
+            type="button"
+            onClick={() => bgmPlayer.skipNext()}
+            title="Chuyển sang bài nhạc nền tiếp theo"
+            aria-label="Chuyển bài nhạc nền tiếp theo"
+            className="h-7 w-7 rounded-full text-xs font-bold inline-flex items-center justify-center text-amber-900 hover:bg-amber-100/90 transition-colors cursor-pointer"
+          >
+            ⏭
+          </button>
+        )}
       </div>
     </>
   );
